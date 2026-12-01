@@ -39,7 +39,8 @@ const profileSync = createProfileSync(account,{onSaved:profile=>{
   // only restart the pet (it would jump to its walking destination and lose a reaction in progress).
   const next=normaliseEconomy(profile.economy),changed=JSON.stringify(next)!==JSON.stringify(state.economy);
   state.economy=next;
-  if(changed&&view()==='pet'&&!document.activeElement?.matches('input,textarea,select'))render();
+  const page=view();
+  if(changed&&(page==='personal'||(page==='pet'&&social.ready()&&!social.group()))&&!document.activeElement?.matches('input,textarea,select'))render();
 }});
 const defaults = { currentBedtime: '', targetBedtime: '00:30', wakeTime: '08:30' };
 const initial = account.profile || {};
@@ -73,10 +74,10 @@ async function api(path, body) {
   if (!response.ok) throw Object.assign(new Error(data.error || '剛剛有個小問題，請重試。'), { code:data.code });
   return data;
 }
-function view() { const name = location.hash.slice(1); return ['pet','shop','group','groupshop','reports','logs','settings','social','user','onboarding','factors'].includes(name) ? name : 'pet'; }
+function view() { const name = location.hash.slice(1); return ['pet','personal','shop','group','groupshop','reports','logs','settings','social','user','onboarding','factors'].includes(name) ? name : 'pet'; }
 function heading(title, extra='') { return `<div class="page-heading"><div><h1>${title}</h1></div>${extra}</div>`; }
 const extras = createExtras({state,api,persist,render,toast,esc,icon,localDate,updatePlan,userId:account.user.id,confirmAction,
-  groupRoom:{data:()=>social.group(),ready:()=>social.ready(),act:body=>social.groupPet(body)}});
+  groupRoom:{data:()=>social.group(),ready:()=>social.ready(),error:()=>social.error(),retry:()=>social.refresh({quiet:true}),act:body=>social.groupPet(body)}});
 // A dot on the friends tab while an invitation is waiting for an answer.
 const socialLink=$('.nav-link[data-nav=social]'),socialLabel=socialLink?.getAttribute('aria-label')||'';
 function setSocialBadge(count) {
@@ -85,11 +86,10 @@ function setSocialBadge(count) {
   socialLink.setAttribute('aria-label',count>0?`${socialLabel}（有 ${count} 則新通知）`:socialLabel);
 }
 const social = createSocial({state,api,flush:()=>profileSync.flush(),render,toast,esc,user:account.user,confirmAction,onBadge:setSocialBadge,
-  // The group's room pages follow its data: my own room only needs its entry button, the group pages redraw when it changes.
-  onGroupChange:changed=>{
+  onGroupChange:(changed,membershipChanged)=>{
     const page=view();
-    if(page==='pet')extras.syncGroupEntry();
-    else if((page==='group'||page==='groupshop')&&changed&&!state.decorating&&!document.activeElement?.matches('input,textarea,select'))render();
+    if(!['pet','group','groupshop','personal'].includes(page))return;
+    if(membershipChanged||(page!=='personal'&&changed&&!state.decorating&&!document.activeElement?.matches('input,textarea,select')))render();
   }});
 const me = createMe({state,api,flush:()=>profileSync.flush(),render,toast,esc});
 const onboarding = createOnboarding({state,persist,render,toast,esc,icon,updatePlan});
@@ -124,7 +124,7 @@ function savedPanel() {
   const s = state.logSaved;
   if (!s) return '';
   const pet = state.economy.pet, lines = [s.reward, s.petLine].filter(Boolean);
-  return `<section class="panel record-saved" role="status"><h2>已保存 ${esc(dayLabel(s.date))}的紀錄 ✓</h2><ul class="record-saved-list">${lines.map(l => `<li>${esc(l)}</li>`).join('')}<li id="saved-plan-note">${esc(s.planNote)}</li></ul><div class="form-actions">${pet ? `<a class="button small" href="#pet">去看看${esc(pet.name)}${icon('arrow')}</a>` : ''}<button class="text-button" type="button" id="dismiss-saved">知道了</button></div></section>`;
+  return `<section class="panel record-saved" role="status"><h2>已保存 ${esc(dayLabel(s.date))}的紀錄 ✓</h2><ul class="record-saved-list">${lines.map(l => `<li>${esc(l)}</li>`).join('')}<li id="saved-plan-note">${esc(s.planNote)}</li></ul><div class="form-actions">${pet ? `<a class="button small" href="#personal">去看看${esc(pet.name)}${icon('arrow')}</a>` : ''}<button class="text-button" type="button" id="dismiss-saved">知道了</button></div></section>`;
 }
 function logsHTML() {
   const date = state.selectedDate || localDate(), row = state.records.find(r => r.date === date) || {};
@@ -182,7 +182,7 @@ function render() {
   const page = view();
   if(page!=='logs')state.logSaved=null;
   // The group's room and shop look like my own, so they share the same page styles and navigation highlight.
-  const styled={group:'pet',groupshop:'shop'}[page]||page,navPage={shop:'pet',group:'pet',groupshop:'pet'}[page]||page;
+  const styled={personal:'pet',group:'pet',groupshop:'shop'}[page]||page,navPage={personal:'pet',shop:'pet',group:'pet',groupshop:'pet'}[page]||page;
   document.body.dataset.page = styled;
   const accountButton=$('#account-button');
   if(accountButton){if(page==='user')accountButton.setAttribute('aria-current','page');else accountButton.removeAttribute('aria-current');}
@@ -190,7 +190,7 @@ function render() {
   // The tabs themselves have nothing to go back to; the pages inside them (shop, group room, user page, questionnaire) do.
   if(backButton)backButton.hidden=['pet','logs','reports','social','settings','factors'].includes(page);
   $$('.nav-link').forEach(a => { a.classList.toggle('active',a.dataset.nav===navPage); if(a.dataset.nav===navPage) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
-  const html = ({ pet:()=>extras.petHTML('me'), shop:()=>extras.shopHTML('me'), group:()=>extras.petHTML('group'), groupshop:()=>extras.shopHTML('group'), reports:extras.reportsHTML, logs:logsHTML, settings:settingsHTML, social:social.html, user:userHTML, onboarding:onboarding.html, factors:factorSurvey.html })[page]();
+  const html = ({ pet:extras.petHTML, personal:()=>extras.petHTML('personal'), shop:()=>extras.shopHTML('me'), group:()=>extras.petHTML('group'), groupshop:()=>extras.shopHTML('group'), reports:extras.reportsHTML, logs:logsHTML, settings:settingsHTML, social:social.html, user:userHTML, onboarding:onboarding.html, factors:factorSurvey.html })[page]();
   const pageHTML=page==='pet'?onboarding.promptHTML()+html:html;
   $('#main').innerHTML = pageHTML;
   bind(page);
@@ -308,7 +308,9 @@ function trackStep() {
   stepIndex+=1;history.replaceState({appStep:stepIndex},'');
 }
 $('#back-button').addEventListener('click',()=>{if(stepIndex>0)history.back();else location.hash='#pet';});
-window.addEventListener('hashchange',()=>{trackStep();render();if(['social','group','groupshop'].includes(view()))social.refresh();if(view()==='user')me.refresh();window.scrollTo({top:0});});
+const socialPages=['pet','personal','group','groupshop','social'];
+window.addEventListener('hashchange',()=>{trackStep();render();if(socialPages.includes(view()))social.refresh({quiet:view()!=='social'});if(view()==='user')me.refresh();window.scrollTo({top:0});});
+window.addEventListener('online',()=>social.refresh({quiet:true}));
 setInterval(()=>{if(state.lastPlanDate!==nightDate()){updatePlan().then(refreshTonight).catch(()=>{});}},30000);
 for(const [date,t] of Object.entries(state.targets))if(date>nightDate()&&t.source!=='gemini')delete state.targets[date];
 persist();
@@ -317,8 +319,8 @@ render();
 social.refresh({quiet:view()!=='social'});
 if(view()==='user')me.refresh();
 let socialTick=0;
-// On the friends page every 30 seconds; elsewhere every 90 seconds, just to keep the tab's dot up to date.
-setInterval(()=>{if(document.visibilityState!=='visible')return;socialTick++;if(['social','group','groupshop'].includes(view())||socialTick%3===0)social.refresh({quiet:true});},30000);
+// Keep the companion rooms and friends page current, and the invitation dot current on other pages.
+setInterval(()=>{if(document.visibilityState!=='visible')return;socialTick++;if(socialPages.includes(view())||socialTick%3===0)social.refresh({quiet:true});},30000);
 Promise.allSettled([api('/api/health'),api('/api/knowledge'),updatePlan()]).then(results=>{
   if(results[0].status==='fulfilled')state.health=results[0].value;
   if(results[1].status==='fulfilled')state.knowledge=results[1].value.sources;

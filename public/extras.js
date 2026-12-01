@@ -22,6 +22,7 @@ export function createExtras(ctx) {
   // The room pages show either my own pet or the pet I raise with my group; these helpers pick the right data.
   // The group's coins are the team's real balance from the server (the test switch above only affects my own).
   let roomKind='me';
+  let roomKey=null;
   const inGroup=()=>roomKind==='group';
   const groupData=()=>groupRoom?.data()||null;
   const roomEconomy=()=>inGroup()?(groupData()?.economy||null):state.economy;
@@ -208,19 +209,25 @@ export function createExtras(ctx) {
   setInterval(refreshClock,1000);
   // A group page needs the group first: say so while it loads, or when there is no group.
   function groupMissingHTML() {
-    return `<div class="page-heading"><div><h1>共養夥伴</h1></div></div>${groupRoom?.ready()?'<section class="panel"><p>你目前沒有共養小組。</p><div class="form-actions"><a class="button secondary small" href="#social">到好友頁建立或加入</a></div></section>':'<p class="notice">正在讀取共養夥伴…</p>'}`;
+    const heading='<div class="page-heading"><div><h1>共養夥伴</h1></div></div>';
+    if(groupRoom.ready())return `${heading}<section class="panel"><p>你目前沒有共養小組。</p><div class="form-actions"><a class="button secondary small" href="#social">到好友頁建立或加入</a></div></section>`;
+    if(groupRoom.error())return `${heading}<section class="panel"><p role="status">暫時無法讀取共養小組。</p><div class="form-actions"><button type="button" class="button secondary small" id="retry-group-room">重試</button>${state.economy.pet?'<a class="text-button" href="#personal">開啟個人房間</a>':''}</div></section>`;
+    return `${heading}<p class="notice" role="status">正在讀取共養夥伴…</p>`;
   }
-  // The button under my own room that leads to the group's room.
-  function groupEntryHTML() {
+  function resetDecoration() {
+    state.decorating=false;
+    state.layoutDraft=null;
+    state.placedDraft=null;
+  }
+  function petHTML(page='pet') {
+    if(page==='personal'&&!state.economy.pet)page='pet';
     const g=groupData();
-    if(!g?.economy?.pet||state.decorating)return '';
-    return `<a class="button secondary group-entry" href="#group">${esc(g.economy.pet.name)}的房間 →</a>`;
-  }
-  function syncGroupEntry() {const slot=$('#group-entry');if(slot)slot.innerHTML=groupEntryHTML();}
-  function petHTML(kind='me') {
-    roomKind=kind;
-    if(inGroup()&&!groupData())return groupMissingHTML();
-    const e=roomEconomy(),pet=e.pet,p=PETS.find(p=>p.id===pet?.id),stage=pet?currentStage(pet):1,mood=moodNow(),g=groupData();
+    const needsGroup=page==='group'||(page==='pet'&&(!groupRoom.ready()||g));
+    const nextRoomKey=needsGroup?g?.id??null:'personal';
+    if(roomKey!==nextRoomKey){resetDecoration();roomKey=nextRoomKey;}
+    roomKind=needsGroup?'group':'me';
+    if(inGroup()&&!g)return groupMissingHTML();
+    const e=roomEconomy(),pet=e.pet,p=PETS.find(p=>p.id===pet?.id),stage=pet?currentStage(pet):1,mood=moodNow();
     const layout=state.decorating?state.layoutDraft:e.layout,placed=state.decorating?state.placedDraft:e.placed;
     const furniture=()=>FURNITURE.filter(f=>placed.includes(f.id)).map(f=>{
       const spot=itemSpot(f,layout),place=`data-x="${spot.x}" data-y="${spot.y}" data-size="${f.size}"`;
@@ -235,8 +242,9 @@ export function createExtras(ctx) {
     const nameplate=`<div class="pet-nameplate"><h2>${canRename()?nameButton(pet.name):esc(pet.name)}</h2><span class="chip gold"><span id="level-text">Lv.${level(e)} · 一起完成 ${e.credits.length} 晚約定</span><progress id="growth-bar" class="growth-bar" max="${POINTS_PER_LEVEL}" value="${growthPoints(e)%POINTS_PER_LEVEL}" aria-label="距離下一級的成長進度 ${growthPoints(e)%POINTS_PER_LEVEL} / ${POINTS_PER_LEVEL}"></progress></span>${actions}</div>`;
     const bubble=!inGroup()&&todayLine()?`<p class="pet-bubble" role="status"><span class="visually-hidden">${esc(pet.name)}說：</span>${esc(todayLine())}</p>`:'';
     const room=`<section class="pet-room${state.decorating?' is-decorating':''}" aria-label="${esc(pet.name)}的房間"><div class="room-window" aria-hidden="true"><span>☾</span><i>✧</i></div><div class="room-floor" aria-hidden="true"></div><div class="room-rug" aria-hidden="true"></div><div class="room-clock" aria-hidden="true" data-time="${clockText()}">${clockSVG(clockText())}</div>${furniture()}${state.decorating?'':`${bubble}<button type="button" class="room-pet" data-stage="${stage}" aria-label="${esc(p.name)} ${esc(pet.name)}，點一下會抖一抖"><span class="pet-body">${p.emoji}</span></button>`}<span class="room-spark room-spark-one" aria-hidden="true">✧</span><span class="room-spark room-spark-two" aria-hidden="true">·</span></section>`;
-    // Under the room: my room has the way to the group's room, and the group's room has the way back.
-    const entry=inGroup()?(state.decorating?'':'<div class="group-entry-slot"><a class="button secondary group-entry" href="#pet">← 我的房間</a></div>'):`<div id="group-entry" class="group-entry-slot">${groupEntryHTML()}</div>`;
+    const roomLink=inGroup()&&state.economy.pet?'<a class="button secondary group-entry" href="#personal">我的個人房間</a>'
+      :page==='personal'&&g?`<a class="button secondary group-entry" href="#pet">${esc(g.economy.pet.name)}的共養房間 →</a>`:'';
+    const entry=!state.decorating&&roomLink?`<div class="group-entry-slot">${roomLink}</div>`:'';
     const care=`<div class="pet-care"><div><span class="care-label">${inGroup()?'和大家相處的滿足感':'和你相處的滿足感'}</span><progress id="mood-bar" max="100" value="${mood}" aria-label="滿足感 ${mood} / 100"></progress><small id="mood-note">${moodNote(mood)}</small></div><button class="button gold-button" id="feed-pet" ${!roomAfford(5)||mood>=100?'disabled':''}>🥕 餵牠吃點心 · 5 🪙</button></div>`;
     return `${heading}${nameplate}${room}${entry}${roomTools()}${care}`;
   }
@@ -410,14 +418,15 @@ export function createExtras(ctx) {
     if(petReact)petReact();
     if(level(state.economy)>before)toast(`小夥伴升到 Lv.${level(state.economy)}！`);
   }
-  let lastRoomPage='';
   function bind(page) {
-    const roomPage=page==='pet'||page==='group';
-    if(!roomPage){stopWander();state.decorating=false;lastRoomPage='';}
-    else if(page!==lastRoomPage){state.decorating=false;lastRoomPage=page;}
+    $('#retry-group-room')?.addEventListener('click',groupRoom.retry);
+    const roomPage=page==='pet'||page==='group'||page==='personal';
+    if(!roomPage){stopWander();resetDecoration();roomKey=null;}
     if(roomPage) {
-      roomKind=page==='group'?'group':'me';
-      if(inGroup()&&!groupData())return;
+      if(inGroup()&&!groupData()){
+        stopWander();
+        return;
+      }
       if(!inGroup()&&state.economy.pet&&!state.economy.affectionAt){state.economy={...state.economy,affectionAt:new Date().toISOString()};persist();}
       placeItems();
       bindRename();
@@ -463,5 +472,5 @@ export function createExtras(ctx) {
       $$('[data-report-mode]').forEach(el=>el.addEventListener('click',()=>{state.reportMode=el.dataset.reportMode;render();}));
     }
   }
-  return {petHTML,shopHTML,reportsHTML,bind,rememberTarget,awardRecord,syncGroupEntry};
+  return {petHTML,shopHTML,reportsHTML,bind,rememberTarget,awardRecord};
 }

@@ -25,6 +25,11 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
   // Number shown as a dot on the navigation: friend and group invitations waiting for an answer.
   const unseen=d=>d?d.requests.filter(r=>r.direction==='incoming').length+d.groupInvites.length:0;
   const badge=()=>{if(onBadge)onBadge(unseen(ui.data));};
+  function updateDashboard(data) {
+    const first=ui.data===null,previous=ui.data?.group??null,next=data.group??null;
+    ui.data=data;syncResults(data);badge();
+    onGroupChange?.(first||JSON.stringify(previous)!==JSON.stringify(next),first||previous?.id!==next?.id);
+  }
   function memberRow(p,actions='') {return `<div class="social-person"><div>${person(p)}${p.shared!==undefined?`<span class="social-status">${status(p)}</span>`:''}</div><div class="social-actions">${actions}</div></div>`;}
 
   async function refresh({quiet=false}={}) {
@@ -34,12 +39,13 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
     if(!quiet){ui.error='';if(onPage())render();}
     try {
       await flush();
-      const [data,board]=await Promise.all([api('/api/social'),api(BOARD)]);
+      const boardRequest=api(BOARD).catch(()=>null);
+      const data=await api('/api/social');
       if(run!==ui.run)return;
-      const first=ui.data===null,before=JSON.stringify(ui.data?.group??null);
-      ui.data=data;ui.board=board;ui.error='';syncResults(data);badge();
-      if(onGroupChange)onGroupChange(first||before!==JSON.stringify(data.group??null));
-    }catch(error){if(run===ui.run)ui.error=error.message;}
+      ui.error='';updateDashboard(data);
+      const board=await boardRequest;
+      if(run===ui.run)ui.board=board;
+    }catch(error){if(run===ui.run){ui.error=error.message;if(!ui.data)onGroupChange?.(true,false);}}
     finally{if(run===ui.run){ui.loading=false;if(onPage()&&(!quiet||!document.activeElement?.matches('input,textarea,select')))render();}}
   }
   async function groupPet(body) {
@@ -53,9 +59,7 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
     $('#social-page')?.querySelectorAll('button').forEach(b=>b.disabled=true);
     try {
       const result=await work();
-      if(result?.friends){
-        ui.data=result;syncResults(result);badge();
-      }
+      if(result?.friends)updateDashboard(result);
       ui.board=await api(BOARD);
       if(message)toast(message);
     }catch(error){ui.error=error.message;}
@@ -155,5 +159,5 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
     document.querySelectorAll('[data-social-op]:not(#invite-list [data-social-op])').forEach(el=>el.addEventListener('click',()=>runOp(el)));
     $('#invite-list')?.addEventListener('click',event=>{const el=event.target.closest('[data-social-op]');if(el)runOp(el);});
   }
-  return {html,bind,refresh,group:()=>ui.data?.group||null,ready:()=>ui.data!==null,groupPet,canUpdate:()=>!ui.busy&&(!onPage()||!ui.dirty)};
+  return {html,bind,refresh,group:()=>ui.data?.group||null,ready:()=>ui.data!==null,error:()=>ui.error,groupPet,canUpdate:()=>!ui.busy&&(!onPage()||!ui.dirty)};
 }
