@@ -44,7 +44,7 @@ export function createMe({state,api,flush,render,toast,esc}) {
       <section class="panel"><h2>我的成績</h2>
         <div class="me-stats"><div><small>目前連續達標</small><strong>${r.currentStreak} 晚</strong></div><div><small>最長連續達標</small><strong>${r.longestStreak} 晚</strong></div><div><small>最近七天達標</small><strong>${r.onTime} 晚</strong></div></div>
         <div class="me-milestones">${r.milestones.map(m=>{const earned=r.bonuses.some(b=>b.id===`streak:${m.days}`);return `<article class="${earned?'earned':''}"><span aria-hidden="true">${earned?'🌟':'☾'}</span><h3>${m.days} 晚 · ${esc(m.badge)}</h3><p>額外 ${m.amount} 金幣</p><small>${earned?'已獲得':'尚未達成'}</small></article>`;}).join('')}</div>
-        ${r.bonuses.length?`<details data-me-open ${ui.open?'open':''}><summary>獎勵紀錄 · ${r.bonuses.length}</summary><ul class="me-rewards">${[...r.bonuses].reverse().slice(0,30).map(b=>`<li><span>${b.type==='streak'?esc(b.badge||'連續達標獎勵'):esc(b.night)+' · 進步獎勵'}</span><strong>＋${b.amount} 金幣</strong></li>`).join('')}</ul></details>`:''}
+        ${r.bonuses.length?`<details data-me-open ${ui.open?'open':''}><summary>獎勵紀錄 · ${r.bonuses.length}</summary><ul class="me-rewards">${[...r.bonuses].reverse().slice(0,30).map(b=>`<li><span>${['streak','task','chest'].includes(b.type)?esc(b.badge||'連續達標獎勵'):esc(b.night)+' · 進步獎勵'}</span><strong>＋${b.amount} 金幣</strong></li>`).join('')}</ul></details>`:''}
       </section></div>`;
   }
 

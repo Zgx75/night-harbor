@@ -27,6 +27,9 @@ export function cleanRecords(input = []) {
       if(n!==null&&(!Number.isInteger(n)||n<0||n>max))invalid(`${key==='screenMinutes'?'睡前螢幕':'午睡'}分鐘數有誤。`);
       row[key]=n;
     }
+    if(typeof r.study==='boolean')row.study=r.study;
+    if(r.noCaffeine===true&&!row.caffeineAt)row.noCaffeine=true;
+    if(r.noExercise===true&&!row.exerciseAt)row.noExercise=true;
     row.insomnia=r.insomnia||'unknown';
     if(!['yes','no','unknown'].includes(row.insomnia))invalid('請選擇是否有難入睡或夜醒。');
     if(row.bedAt&&(nightMinutes(row.bedAt)<1080||nightMinutes(row.bedAt)>1800))invalid('上床時間請填晚間 18:00 到隔天 06:00。');

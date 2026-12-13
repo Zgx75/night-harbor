@@ -1,15 +1,23 @@
 const $ = selector => document.querySelector(selector);
 const LEGACY = 'night-harbor-v1';
 const cacheKey = id => `night-harbor-account-${id}`;
+const validRevision = value => Number.isSafeInteger(value) && value >= 0;
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function readCache(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
 
 export async function accountRequest(path, body) {
   let response;
   try {
-    response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const headers = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   } catch { throw new Error('目前無法連上夜泊，請確認電腦與啟動視窗仍在運作。'); }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error || '目前無法完成操作，請稍後再試。'), { code: data.code, status: response.status });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw Object.assign(new Error(data?.error || '目前無法完成操作，請稍後再試。'), { code: data?.code, status: response.status });
+  if (!isObject(data)) throw new Error('夜泊收到無法辨識的回應，請確認啟動視窗仍在運作後重試。');
+  if (path === '/api/profile' && (!validRevision(data.revision) || ((body === undefined || data.profile !== undefined) && !isObject(data.profile)))) {
+    throw new Error('夜泊未收到完整的帳號資料版本，請稍後重試。');
+  }
   return data;
 }
 
@@ -34,6 +42,7 @@ export async function openAccount() {
     busy = value;
     $('#auth-form').setAttribute('aria-busy', String(value));
     for (const element of $('#auth-form').elements) element.disabled = value;
+    if($('#demo-enter'))$('#demo-enter').disabled=value;
     $('#auth-login').disabled = value;
     $('#auth-register').disabled = value;
     $('#auth-submit').textContent = value ? '請稍候…' : mode === 'register' ? '註冊並開始' : '登入夜泊';
@@ -55,9 +64,9 @@ export async function openAccount() {
   }
   async function enter(user) {
     let result = await accountRequest('/api/profile');
-    result = await legacyProfile(user, result);
     const cached = readCache(cacheKey(user.id));
-    const pending = cached?.pending === true && cached.profile && Number.isSafeInteger(cached.revision);
+    const pending = cached?.pending === true && isObject(cached.profile);
+    if (!pending) result = await legacyProfile(user, result);
     const account = { user, profile: pending ? cached.profile : result.profile, revision: pending ? cached.revision : result.revision, pending, conflict: pending && cached.revision !== result.revision };
     $('#auth-password').value = '';
     $('#auth-confirm').value = '';
@@ -69,6 +78,16 @@ export async function openAccount() {
   }
   $('#auth-login').addEventListener('click', () => setMode('login'));
   $('#auth-register').addEventListener('click', () => setMode('register'));
+  $('#demo-enter')?.addEventListener('click',async event=>{
+    if(busy||event.currentTarget.hidden)return;
+    setBusy(true);
+    $('#auth-error').textContent='';
+    try {
+      const result=await accountRequest('/api/auth/login',{username:'demo',password:'demo-password-123'});
+      await enter(result.user);
+    } catch(error) { $('#demo-msg').textContent=error.message; }
+    finally { setBusy(false); }
+  });
   $('#auth-form').addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;
@@ -108,12 +127,17 @@ export function createProfileSync(account, { onSaved } = {}) {
     $('#account-sync').hidden = !problem;
     $('#account-sync').classList.toggle('sync-problem', problem);
     $('#sync-retry').hidden = !problem || conflict || expired;
-    $('#sync-backup').hidden = !conflict && !expired;
+    $('#sync-backup').hidden = !problem || !(pending || conflict || expired);
     $('#sync-reload').hidden = !conflict && !expired;
     $('#sync-reload').textContent = expired ? '重新登入' : '讀取最新資料';
   }
   function cache() { localStorage.setItem(key, JSON.stringify({ profile: snapshot, revision, pending })); }
-  function showConflict() { show('另一個裝置已更新資料。請先備份目前變更，再讀取帳號最新資料。', true); }
+  function showConflict() {
+    const message = validRevision(revision)
+      ? '另一個裝置已更新資料。請先備份目前變更，再讀取帳號最新資料。'
+      : '這台裝置的待同步變更缺少有效版本。請先下載備份，再讀取帳號最新資料。';
+    show(message, true);
+  }
   async function performFlush() {
     if (conflict || expired || closing) return false;
     if (!pending) return true;
@@ -196,5 +220,25 @@ export function createProfileSync(account, { onSaved } = {}) {
   if (conflict) showConflict();
   else if (pending) timer = setTimeout(flush, 0);
   else show('資料已同步');
-  return { save, flush, logout, sessionExpired() { expired = true; show('登入已到期，請重新登入。尚未同步的變更仍保留在此裝置。', true); } };
+  // A paid gift is settled by the server in the same transaction as its delivery.
+  async function deliverGift(send) {
+    if (!await flush()) throw new Error('請先完成同步，再送禮物。');
+    const result = await send(revision);
+    if (result.sync) {
+      const data = result.sync;
+      delete result.sync;
+      revision = data.revision;
+      if (!pending) {
+        snapshot = data.profile;
+        lastSaved = JSON.stringify(snapshot);
+        onSaved?.(snapshot);
+      } else {
+        // Another local edit was made during the request. Reconcile its gift ledger on the next save.
+        clearTimeout(timer);timer=setTimeout(flush,0);
+      }
+      try { cache(); } catch { /* the account already has this change */ }
+    }
+    return result;
+  }
+  return { save, flush, logout, deliverGift, sessionExpired() { expired = true; show('登入已到期，請重新登入。尚未同步的變更仍保留在此裝置。', true); } };
 }

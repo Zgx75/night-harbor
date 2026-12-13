@@ -31,6 +31,7 @@ test('static server only serves public files and does not expose secrets',async 
   const f=await fixture(t);
   assert.equal((await f.get('/')).status,200);assert.equal((await f.get('/.env')).status,404);assert.equal((await f.get('/server.mjs')).status,404);
   const response=await f.get('/api/health'),text=await response.text();assert.ok(!text.includes('test-key'));assert.ok(response.headers.get('content-security-policy').includes("script-src 'self'"));
+  assert.equal(JSON.parse(text).provider,'OpenAI');
 });
 test('knowledge and record validation work offline; AI plans require a connected model',async t=>{
   const f=await fixture(t,{apiKey:''});

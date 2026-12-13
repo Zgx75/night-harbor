@@ -85,8 +85,17 @@ export async function seedDemo({ base = 'http://127.0.0.1:3000', log = console.l
   // Four weeks: late at the start, moving earlier every week. Three late nights in the middle of the last week
   // (the follow-up questionnaire below is about them), then three on-time nights in a row.
   const history = makeHistory({ today, days: 28, stages: [28, 16, 6, 3], targets: [1545, 1530, 1515, 1485], seed: 20261121, lateDays: [6, 5, 4], onTimeDays: [1, 2, 3, 7], missing: [25, 19, 12, 9] });
+  for(const [i,r] of history.records.entries()){
+    Object.assign(r,{
+      caffeineAt:i%3===0?'16:45':'09:15',exerciseAt:i%4===0?'20:00':'16:30',
+      screenMinutes:i%3?18:43,napMinutes:i%4?0:40,mood:i%5?2:3,study:i%3===0
+    });
+  }
   const tonight = Number(new Date(Date.now() + TAIPEI).getUTCHours()) < 6 ? addDays(today, -1) : today;
-  history.targets[tonight] = { bedtime: '00:45', createdAt: new Date(Date.now() - 2 * 3600000).toISOString(), source: 'gemini', reason: '這幾晚都有照約定上床，今晚維持在 00:45，讓節奏更穩。' };
+  // Today stays blank, with the previous target ready for the morning check-in.
+  const yesterday=addDays(today,-1);
+  history.targets[yesterday]={bedtime:'00:45',createdAt:new Date(yesterday+'T16:00:00+08:00').toISOString(),source:'legacy',reason:'示範約定，留給今天的早晨回報。'};
+  if(tonight===today)history.targets[tonight] = { bedtime: '00:45', createdAt: new Date(Date.now() - 2 * 3600000).toISOString(), source: 'legacy', reason: '這幾晚都有照約定上床，今晚維持在 00:45，讓節奏更穩。' };
   const factorDay = addDays(today, -4);
   const factorSurveys = [{
     id: `round-${factorDay}`, status: 'completed', triggeredOn: factorDay, completedOn: factorDay,
@@ -104,7 +113,7 @@ export async function seedDemo({ base = 'http://127.0.0.1:3000', log = console.l
   const monthlyRecap = {
     start: m.start, end: m.end, generatedOn: today,
     answer: `這四週你有 ${m.validDays} 天回報上床時間，達標率約 ${Math.round(m.onTimeRate * 100)}%。第一週平均 ${formatClock(m.weeks[0].bedtime)} 才上床，到第四週已經提早到 ${formatClock(m.weeks[3].bedtime)}，整整提早約 ${Math.round(m.earlierBedtime)} 分鐘。這不是一下子做到的，而是每週往前一點點累積出來的。`,
-    suggestion: { title: '下個月的小實驗：固定起床時間', detail: '試著連續兩週，不管幾點睡都在同一個時間起床，連週末也一樣。起床時間穩定之後，晚上的睡意通常也會更準時出現。', sourceIds: ['K2'] },
+    suggestion: { title: '早上固定起床時間', detail: '試著連續七天，不管幾點睡都在同一個時間起床，連週末也一樣。起床時間穩定之後，晚上的睡意通常也會更準時出現。', sourceIds: ['K2'] },
     sources: [source('K2')],
     snapshot: { late: m.late, onTimeRate: m.onTimeRate, bedtime: Math.round(m.weeks[3].bedtime) }
   };
@@ -115,7 +124,11 @@ export async function seedDemo({ base = 'http://127.0.0.1:3000', log = console.l
     layout: { teddy: { x: 0.64, y: 0.9 }, radio: { x: 0.2, y: 0.88 } },
     careDays: [1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 16, 19].map(n => addDays(today, -n))
   };
-  const saved = await saveProfile(demo, { settings, records: history.records, targets: history.targets, economy, factorSurveys, weeklyRecap, monthlyRecap, ...skipped });
+  const start=addDays(today,-17);
+  const previous={startedOn:start,title:'睡前放下手機',detail:'把手機放在書桌充電。',checkins:Object.fromEntries(Array.from({length:7},(_,i)=>[addDays(start,i+1),![1,4].includes(i)]))};
+  const harbor={roomOpen:true,cardOpen:true,scene:'stars',experiments:[previous],cards:[{date:addDays(today,-33),id:'owl'}]};
+  const sleepExperiment={startedOn:addDays(today,-4),title:'收工前寫下明天第一件事',detail:'用睡前收尾的紙條，幫明天的自己留一個起點。',checkins:{[addDays(today,-3)]:true,[addDays(today,-2)]:false,[addDays(today,-1)]:true}};
+  const saved = await saveProfile(demo, { harbor,sleepExperiment,settings, records: history.records, targets: history.targets, economy, factorSurveys, weeklyRecap, monthlyRecap, ...skipped });
   log(`  紀錄 ${saved.records.length} 天，金幣由伺服器依紀錄結算（個人達標 ${saved.economy.credits.length} 晚）。`);
 
   // ------------------------------------------------------------ friends
@@ -128,7 +141,15 @@ export async function seedDemo({ base = 'http://127.0.0.1:3000', log = console.l
   for (const [username, displayName, kind, petName, plan] of crew) {
     const who = await account(username, displayName);
     const friendHistory = makeHistory({ today, days: 14, stages: plan.stages, targets: plan.targets, seed: plan.seed });
-    await saveProfile(who, { settings, records: friendHistory.records, targets: friendHistory.targets, economy: pet(kind, petName), ...skipped });
+    const scene={mika:'forest',leo:'city',nana:'ocean'}[username];
+    const items={mika:['tent','plant','books','candle','carp'],leo:['piano','sofa','cactus','clock','radio'],nana:['cushion','balloon','palette','lamp','teddy']}[username];
+    for(const [i,r] of friendHistory.records.entries()){
+      if(username==='mika')r.bedAt=formatClock(1380+i%5*6);
+      if(username==='nana')r.mood=4;
+    }
+    friendHistory.targets[yesterday]={...history.targets[yesterday]};
+    friendHistory.records.push({date:today,bedAt:'23:30',sleepQuality:4});
+    await saveProfile(who,{settings,...friendHistory,economy:{...pet(kind,petName),placed:items,inventory:items},harbor:{roomOpen:true,cardOpen:true,scene},...skipped});
     await again(demo, '/api/social/friends/request', { username });
     await again(who, '/api/social/friends/respond', { userId: demo.id, action: 'accept' });
     await call(who, '/api/social/preferences', { shareStatus: true, shareLeaderboard: true });
@@ -136,6 +157,14 @@ export async function seedDemo({ base = 'http://127.0.0.1:3000', log = console.l
   }
   await call(demo, '/api/social/preferences', { shareStatus: true, shareLeaderboard: true });
   await call(demo, '/api/social/status', { status: 'awake' });
+  // Only the standalone demo database receives these fictional messages.
+  if((await call(demo,'/api/health')).data?.demoMode){
+    await again(people.mika,'/api/social/checkins',{note:'提早交了報告，終於有空把書看完。'});
+    await again(people.nana,'/api/social/checkins',{note:'睡前把手機留在書桌，今天是第三晚！'});
+    await again(people.leo,'/api/social/sticker',{userId:demo.id,item:'moon'});
+    await again(people.nana,'/api/social/gift',{userId:demo.id,item:'shell'});
+    await again(people.mika,'/api/social/duo',{userId:demo.id,action:'invite'});
+  }
   // Someone who has just asked to be your friend, so the invitation block has something to answer.
   const kai = await account('kai', '凱');
   await saveProfile(kai, { settings, economy: pet('owl', '小圓'), ...skipped });

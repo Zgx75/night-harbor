@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openAIReply } from './helpers/openai.mjs';
 import assert from 'node:assert/strict';
 import { monthlyFacts, monthlyQuestion, monthSnapshot } from '../src/reports/monthly.mjs';
 import { monthlySummary, monthlySuggestion, monthlyRecapDue, cleanMonthlyRecap } from '../public/responses.js';
@@ -89,8 +90,8 @@ test('the monthly reply runs at most once every 28 days and is validated when sa
 test('the model rules forbid claiming the experiment was followed or caused a change', async () => {
   let system;
   const advise = createAdviceGenerator({ apiKey: 'test', fetchImpl: async (_u, o) => {
-    system = JSON.parse(o.body).systemInstruction.parts[0].text;
-    return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answer: '這個月有二十六晚達標。', suggestions: [{ title: '小實驗', detail: '下個月試試下午兩點後不喝咖啡，再比較看看。', sourceIds: ['K1'] }] }) }] } }] }));
+    system = JSON.parse(o.body).instructions;
+    return openAIReply({ answer: '這個月有二十六晚達標。', suggestions: [{ title: '小實驗', detail: '下個月試試下午兩點後不喝咖啡，再比較看看。', sourceIds: ['K1'] }] });
   } });
   const h = history(28);
   const facts = monthlyFacts({ asOf: today, ...h, previousRecap: recap() }, now);

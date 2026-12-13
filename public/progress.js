@@ -25,10 +25,14 @@ export const FURNITURE = [
   {id:'palette',name:'彩繪小畫板',emoji:'🎨',cost:65,slot:'toy',x:.7,y:.93,size:30},
   {id:'frame',name:'溫暖小畫框',emoji:'🖼️',cost:50,slot:'wall',x:.12,y:.2,size:46},
   {id:'clock',name:'晚安小掛鐘',emoji:'🕰️',cost:70,slot:'wall',x:.3,y:.17,size:36},
-  {id:'balloon',name:'飄飄小氣球',emoji:'🎈',cost:45,slot:'ceiling',x:.5,y:.07,size:44},
+  {id:'balloon',name:'飄飄小氣球',emoji:'🎈',cost:45,slot:'ceiling',x:.23,y:.12,size:44},
   {id:'carp',name:'小鯉魚旗',emoji:'🎏',cost:90,slot:'ceiling',x:.66,y:.1,size:58},
   {id:'radio',name:'睡前小收音機',emoji:'📻',cost:80,slot:'side',x:.58,y:.7,size:38},
   {id:'basket',name:'毛毯小籃子',emoji:'🧺',cost:45,slot:'side',x:.06,y:.9,size:42},
+  {id:'chime',name:'潮汐風鈴',emoji:'🎐',exclusive:'七晚寶箱',slot:'ceiling',x:.7,y:.12,size:54},
+  {id:'lighthouse',name:'小小燈塔',emoji:'🗼',exclusive:'七晚寶箱',slot:'side',x:.25,y:.72,size:70},
+  {id:'galaxy',name:'銀河星球',emoji:'🪐',exclusive:'七晚寶箱',slot:'wall',x:.32,y:.23,size:66},
+  {id:'isle',name:'共養島盆景',emoji:'🏝️',exclusive:'共養島嶼',slot:'plant',x:.8,y:.71,size:90},
   {id:'piano',name:'迷你小鋼琴',emoji:'🎹',cost:150,slot:'side',x:.88,y:.64,size:52}
 ];
 // The floor takes the lower part of the room. Pieces that stand on the floor can never be moved above it;
@@ -69,7 +73,7 @@ export function normaliseEconomy(value) {
   const seen=new Set();
   e.credits=(Array.isArray(value.credits)?value.credits:[]).filter(c=>c&&/^\d{4}-\d{2}-\d{2}$/.test(c.night)&&!seen.has(c.night)&&seen.add(c.night)).map(c=>({...c,amount:20}));
   const bonusSeen=new Set();
-  e.bonusCredits=(Array.isArray(value.bonusCredits)?value.bonusCredits:[]).filter(c=>c&&typeof c.id==='string'&&!bonusSeen.has(c.id)&&bonusSeen.add(c.id)&&['improvement','streak','group'].includes(c.type)&&Number.isSafeInteger(c.amount)&&c.amount>=0&&c.amount<=10000000).map(c=>({...c}));
+  e.bonusCredits=(Array.isArray(value.bonusCredits)?value.bonusCredits:[]).filter(c=>c&&typeof c.id==='string'&&!bonusSeen.has(c.id)&&bonusSeen.add(c.id)&&['improvement','streak','group','task','chest'].includes(c.type)&&Number.isSafeInteger(c.amount)&&c.amount>=0&&c.amount<=10000000).map(c=>({...c}));
   e.transactions=(Array.isArray(value.transactions)?value.transactions:[]).filter(t=>t&&Number.isInteger(t.cost)&&t.cost>0);
   e.inventory=[...new Set((Array.isArray(value.inventory)?value.inventory:[]).filter(id=>FURNITURE.some(f=>f.id===id)))];
   // The pieces standing in the room, any number of each kind. Older accounts stored one piece per spot; those carry over.
@@ -168,6 +172,7 @@ export function petTransaction(economy,event,now=Date.now()) {
   }
   const f=FURNITURE.find(f=>f.id===event.id);if(!f)throw new Error('找不到這件家具。');
   if(event.type==='buy') {
+    if(f.exclusive)throw new Error('這是'+f.exclusive+'限定的家具。');
     if(e.inventory.includes(f.id))throw new Error('這件家具已經在你的收藏裡了。');
     if(balance(e)<f.cost)throw new Error('金幣還不夠，可以先慢慢存。');
     e.transactions.push({type:'furniture',id:f.id,cost:f.cost,at:new Date(now).toISOString()});e.inventory.push(f.id);e.placed.push(f.id);return e;

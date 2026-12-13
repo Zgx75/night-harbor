@@ -50,6 +50,20 @@ test('first visit shows authentication, then loads only the signed-in account pr
   assert.deepEqual(calls, ['/api/auth/session', '/api/auth/login', '/api/profile']);
 });
 
+test('an incomplete profile response cannot open an empty account or replace a cached draft', async t => {
+  const user = account({}).user;
+  const env = environment(t, async url => url === '/api/auth/session' ? response({ user }) : response({ profile: {} }));
+  const key = 'night-harbor-account-account-one';
+  const draft = JSON.stringify({ profile: { records: [{ date: '2026-11-01', fatigue: 2 }] }, revision: 4, pending: true });
+  env.storage.set(key, draft);
+  void openAccount();
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.element('#app-shell').hidden, true);
+  assert.match(env.element('#auth-error').textContent, /未收到完整的帳號資料版本/);
+  assert.equal(env.storage.get(key), draft);
+});
+
 test('changes made during a save are serialized against the next server revision', async t => {
   const sent = [];
   let unblock, entered;
@@ -69,6 +83,53 @@ test('changes made during a save are serialized against the next server revision
   assert.equal(cached.pending, false);
   assert.equal(cached.profile.records[0].fatigue, 4);
   assert.equal(cached.revision, 2);
+});
+
+test('a malformed success response keeps the draft and lets retry use the same revision', async t => {
+  const sent = [];
+  const env = environment(t, async (_url, options) => {
+    assert.equal(options.headers.Accept, 'application/json');
+    sent.push(JSON.parse(options.body));
+    if (sent.length === 1) return new Response('<html>Proxy response</html>');
+    if (sent.length === 2) return response({ profile: {} });
+    return response({ revision: 1 });
+  });
+  const sync = createProfileSync(account({}));
+  const profile = { settings: { targetBedtime: '01:00' } };
+  const key = 'night-harbor-account-account-one';
+  sync.save(profile);
+  assert.equal(await sync.flush(), false);
+  assert.equal(await env.element('#sync-retry').listeners.click(), false);
+  assert.deepEqual(JSON.parse(env.storage.get(key)), { profile, revision: 0, pending: true });
+  assert.equal(env.element('#sync-backup').hidden, false);
+  assert.equal(await env.element('#sync-retry').listeners.click(), true);
+  assert.deepEqual(sent.map(body => body.revision), [0, 0, 0]);
+  assert.deepEqual(JSON.parse(env.storage.get(key)), { profile, revision: 1, pending: false });
+});
+
+test('an older draft without a revision is preserved for backup when reopening the account', async t => {
+  const user = account({}).user;
+  let writes = 0;
+  const env = environment(t, async (url, options) => {
+    if (url === '/api/auth/session') return response({ user });
+    if (options.method === 'GET') return response({ profile: { records: [] }, revision: 7 });
+    writes++;
+    return response({ revision: 8 });
+  });
+  const key = 'night-harbor-account-account-one';
+  const draft = { profile: { records: [{ date: '2026-11-01', fatigue: 2 }] }, pending: true };
+  env.storage.set(key, JSON.stringify(draft));
+
+  const restored = await openAccount();
+  assert.deepEqual(restored.profile, draft.profile);
+  assert.equal(restored.conflict, true);
+  const sync = createProfileSync(restored);
+  assert.equal(await sync.flush(), false);
+  assert.equal(writes, 0);
+  assert.equal(env.element('#sync-retry').hidden, true);
+  assert.equal(env.element('#sync-backup').hidden, false);
+  assert.match(env.element('#sync-label').textContent, /缺少有效版本/);
+  assert.deepEqual(JSON.parse(env.storage.get(key)), draft);
 });
 
 test('conflicts preserve the local draft and block automatic overwrites', async t => {

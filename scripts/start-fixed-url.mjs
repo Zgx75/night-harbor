@@ -32,6 +32,14 @@ export function ngrokConfiguration(port, url) {
 export function ngrokArguments(userConfig, runtimeConfig) {
   return ['start', 'night-harbor', '--config', `${userConfig},${runtimeConfig}`, '--log=stdout', '--log-format=json', '--log-level=info'];
 }
+function openStartupPage(url) {
+  const browser = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$ErrorActionPreference = "Stop"; Start-Process -FilePath $env:NIGHT_HARBOR_START_PAGE'], {
+    windowsHide: true, stdio: 'ignore', env: { ...process.env, NIGHT_HARBOR_START_PAGE: url },
+  });
+  const fallback = () => console.log('請用瀏覽器開啟上方的「開啟最新版」網址。');
+  browser.once('error', fallback);
+  browser.once('exit', code => { if (code !== 0) fallback(); });
+}
 function findNgrok() {
   const candidates = [process.env.NGROK_BIN, path.join(homedir(), 'Downloads', 'ngrok-v3-stable-windows-amd64', 'ngrok.exe'), process.platform === 'win32' ? 'ngrok.exe' : 'ngrok'].filter(Boolean);
   for (const candidate of candidates) {
@@ -89,10 +97,12 @@ async function main() {
     } catch { console.error('無法保存固定網址設定，已停止。請檢查專案 data 資料夾是否可寫入。'); stop(1); return; }
     published = true;
     clearTimeout(startupTimer);
-    console.log(`\n固定網址：${url}\n`);
+    const startPage = `${url}/update.html?launch=1`;
+    console.log(`\n固定網址：${url}\n開啟最新版：${startPage}\n`);
     console.log('手機、電腦或行動網路都使用上面的網址。下次仍執行 start-fixed-url.cmd。');
     console.log('若第一次出現 ngrok 的網站提示，確認網址後點 Visit Site 繼續。');
     console.log('帳號資料需要登入才能讀取。電腦休眠、關機或通道停止時，網址會暫時無法連線。');
+    if (process.platform === 'win32' && process.argv.includes('--open')) openStartupPage(startPage);
   }
   function consume(chunk) {
     const text = chunk.toString('utf8');

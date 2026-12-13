@@ -2,6 +2,9 @@
 const status=document.querySelector('#update-status');
 const retry=document.querySelector('#retry-update');
 const open=document.querySelector('#open-app');
+const launching=new URLSearchParams(location.search).get('launch')==='1';
+const destination=launching?'/':'/#social';
+open.href=destination;
 let running=false;
 async function update() {
   if(running)return;
@@ -10,7 +13,7 @@ async function update() {
   let timeout;
   try {
     if(!navigator.onLine)throw new Error('目前離線，請恢復連線後再更新。');
-    if(!('serviceWorker' in navigator)||!window.isSecureContext){location.replace('/#social');return;}
+    if(!('serviceWorker' in navigator)||!window.isSecureContext){location.replace(destination);return;}
     const registration=await navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'});
     await registration.update();
     await new Promise((resolve,reject)=>{
@@ -39,8 +42,8 @@ async function update() {
       registration.addEventListener('updatefound',inspect);
       inspect();
     });
-    status.textContent='更新完成，正在開啟好友功能…';open.hidden=false;
-    location.replace('/#social');
+    status.textContent=launching?'更新完成，正在開啟夜泊…':'更新完成，正在開啟好友功能…';open.hidden=false;
+    location.replace(destination);
   }catch(error){status.textContent=error.message||'目前無法更新，請恢復連線後重試。';retry.hidden=false;}
   finally{clearTimeout(timeout);running=false;}
 }

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openAIReply } from './helpers/openai.mjs';
 import assert from 'node:assert/strict';
 import { cleanAnswers, cleanOnboarding, deriveSleep, validateStep, plannerSummary, ONBOARDING_VERSION } from '../public/onboarding.js';
 import { createPlanGenerator } from '../src/ai/planner.mjs';
@@ -91,8 +92,8 @@ test('the planner receives a label-only summary, and a new questionnaire refresh
   const now = Date.parse('2026-10-15T12:00:00+08:00');
   let sent, system;
   const generate = createPlanGenerator({ apiKey: 'test', now: () => now, fetchImpl: async (_u, o) => {
-    const body = JSON.parse(o.body); system = body.systemInstruction.parts[0].text; sent = JSON.parse(body.contents[0].parts[0].text);
-    return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ bedtime: '00:30', reason: '最終希望23:30，今晚先維持00:30。', observations: [], nextStep: '睡前避免喝酒。', sourceIds: ['K10'] }) }] } }] }));
+    const body = JSON.parse(o.body); system = body.instructions; sent = JSON.parse(body.input);
+    return openAIReply({ bedtime: '00:30', reason: '最終希望23:30，今晚先維持00:30。', observations: [], nextStep: '睡前避免喝酒。', sourceIds: ['K10'] });
   } });
   const input = { records: [], currentBedtime: '00:30', targetBedtime: '23:30', wakeTime: '08:00', asOf: '2026-10-15', targets: {} };
   const plan = await generate({ ...input, onboarding: completed() });

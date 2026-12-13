@@ -1,8 +1,11 @@
 // Bump the version whenever the app shell changes. Keep an entire release together.
-const CACHE = 'night-harbor-shell-v68';
+const CACHE = 'night-harbor-shell-v81';
 const ASSETS = [
   '/', '/index.html', '/styles.css', '/type.css', '/extras.css', '/pwa.css', '/layout.css',
-  '/app.js', '/extras.js', '/progress.js', '/plan-state.js',
+  '/theme.js', '/theme.css', '/tide.css',
+  '/harbor.js','/scenarios.js','/scenery.js','/companion.js','/insights.js','/showcase.js',
+  '/portraits.js','/record-details.js','/plots.js','/coach.js','/friend-hub.js',
+  '/app.js', '/extras.js', '/progress.js', '/plan-state.js', '/sleep-experiment.js',
   '/records.js', '/pwa.js', '/account.js', '/account.css', '/social.js', '/social.css', '/me.js', '/onboarding.js', '/onboarding-ui.js', '/onboarding.css', '/responses.js', '/responses.css', '/factor-survey.js', '/factor-survey-ui.js', '/manifest.webmanifest', '/icon.svg',
   '/icons/apple-touch-icon.png', '/icons/icon-192.png', '/icons/icon-512.png'
 ];

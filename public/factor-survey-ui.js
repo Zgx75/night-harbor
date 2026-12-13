@@ -7,7 +7,7 @@ export function createFactorSurvey(ctx) {
   const $ = s => document.querySelector(s);
   let draft = null, thanks = null;
   const pending = () => pendingSurvey(state.factorSurveys);
-  const start = () => { draft = { step: 0, error: '', answers: { factors: [] } }; };
+  const start = round => { draft = { roundId: round.id, step: 0, error: '', answers: { factors: [] } }; };
   const when = d => new Date(d + 'T12:00:00').toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
   const careNote = '<p class="notice care-note">如果睡不著的情況持續發生，而且已經影響白天的生活，建議找醫師或學校的健康中心聊聊，由專業人員協助評估。夜泊不做診斷。</p>';
 
@@ -23,10 +23,10 @@ export function createFactorSurvey(ctx) {
 
   function html() {
     const heading = `<div class="page-heading"><div><h1>最近，有什麼不一樣嗎？</h1><p>大約一分鐘。只問你選的項目，沒有標準答案。</p></div></div>`;
-    if (thanks) return `${heading}<section class="panel"><h2>謝謝你告訴我</h2><p>我們會把這些和之後的紀錄放在一起看。回答只代表這幾天的狀況，不會被當成晚睡的原因。</p>${thanks.care ? careNote : ''}<div class="form-actions"><a class="button" href="#pet">回到小夥伴身邊${icon('arrow')}</a></div></section>`;
     const round = pending();
+    if (!round && thanks) return `${heading}<section class="panel"><h2>謝謝你告訴我</h2><p>我們會把這些和之後的紀錄放在一起看。回答只代表這幾天的狀況，不會被當成晚睡的原因。</p>${thanks.care ? careNote : ''}<div class="form-actions"><a class="button" href="#pet">回到小夥伴身邊${icon('arrow')}</a></div></section>`;
     if (!round) return `${heading}<section class="panel"><p>目前沒有需要填寫的問卷。最近七天有三晚比目標晚超過 15 分鐘時，小夥伴才會來問你。</p><a class="button secondary small" href="#pet">回到寵物首頁</a></section>`;
-    if (!draft) start();
+    if (draft?.roundId !== round.id) start(round);
     const a = draft.answers;
     const pet = PETS.find(p => p.id === state.economy.pet?.id), lines = DAILY_LINES.survey;
     const invite = pet ? `<div class="pet-says"><span aria-hidden="true">${pet.emoji}</span><p><strong>${esc(state.economy.pet.name)}</strong>${esc(lines[Number(round.triggeredOn.slice(-2)) % lines.length])}</p></div>` : '';
@@ -41,8 +41,8 @@ export function createFactorSurvey(ctx) {
     const last = draft.step === 1 || !a.factors.some(f => FOLLOW_UPS[f]);
     return `${heading}<progress class="survey-progress" max="2" value="${draft.step + 1}" aria-label="第 ${draft.step + 1} 步，共 2 步"></progress><p class="survey-step">第 ${draft.step + 1} / 2 步 · ${draft.step === 0 ? '選擇可能的影響' : '幾個小問題'}</p>
       ${draft.step === 0 ? invite : ''}<form id="factor-form" class="panel survey-form" novalidate>${intro}${body}${draft.error ? `<div class="error-box" role="alert">${esc(draft.error)}</div>` : ''}
-      <div class="form-actions">${draft.step > 0 ? '<button class="button secondary" type="button" id="factor-back">上一步</button>' : ''}<button class="button" type="submit">${last ? '送出' : '下一步'}${icon('arrow')}</button></div></form>
-      <p class="notice">完成這份問卷後，就能繼續使用其他功能。回答保存在你的帳號，只用來和之後的作息紀錄一起觀察，不會用來扣金幣。</p>`;
+      <div class="form-actions">${draft.step > 0 ? '<button class="button secondary" type="button" id="factor-back">上一步</button>' : ''}<button class="button" type="submit">${last ? '送出' : '下一步'}${icon('arrow')}</button><button class="text-button" type="button" id="factor-later">晚點再填</button></div></form>
+      <p class="notice">可以從「紀錄」頁回來補填。送出後，回答會保存在你的帳號。</p>`;
   }
 
   function collect(form) {
@@ -82,16 +82,19 @@ export function createFactorSurvey(ctx) {
         }
         const answers = cleanAnswers(draft.answers);
         // Today's pet line stops inviting once the round is answered.
+        const before = { factorSurveys: state.factorSurveys, petFeedback: state.petFeedback };
         if (state.petFeedback?.kind === 'survey') state.petFeedback = nextFeedback(state.petFeedback, state.petFeedback.date, 'reminder');
-        if (!close({ status: 'completed', completedOn: localDate(), answers })) throw new Error('問卷尚未保存，請檢查裝置儲存空間後再試。');
+        if (!close({ status: 'completed', completedOn: localDate(), answers })) {
+          Object.assign(state, before);
+          throw new Error('問卷尚未保存，請檢查裝置儲存空間後再試。');
+        }
         thanks = { care: needsCareNote(answers) }; draft = null;
       } catch (error) { draft.error = error.message; }
       render(); window.scrollTo({ top: 0 });
     });
     $('#factor-back')?.addEventListener('click', () => { collect(form); draft.step = 0; draft.error = ''; render(); });
+    $('#factor-later')?.addEventListener('click', () => { collect(form); location.hash = 'logs'; });
   }
 
-  // A waiting round must be answered before the rest of the app is available.
-  const required = () => Boolean(pending());
-  return { html, bind, required, busy: () => Boolean(draft) && location.hash === '#factors' };
+  return { html, bind, busy: () => Boolean(draft) && location.hash === '#factors' };
 }

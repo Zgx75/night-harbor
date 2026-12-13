@@ -4,20 +4,20 @@ import {preparePlan,validatePlanReply,createPlanGenerator,holdSignals} from '../
 import {planInputKey,cachedPlan,lockedTarget} from '../public/plan-state.js';
 import {snapshotTargets,assessNight} from '../public/progress.js';
 import {nightMinutes} from '../src/domain.mjs';
+import { openAIReply as response } from './helpers/openai.mjs';
 const now=Date.parse('2026-10-15T12:00:00+08:00');
 const input={records:[],currentBedtime:'03:00',targetBedtime:'23:00',wakeTime:'08:00',asOf:'2026-10-15',targets:{}};
 const reply=(bedtime='02:40')=>({bedtime,reason:`目前自填通常03:00上床，最終希望23:00；先暫定今晚${bedtime}，之後依紀錄調整。`,observations:['還沒有近期睡眠紀錄。'],nextStep:'先在睡前安排安靜活動。',sourceIds:['K2']});
-const response=value=>new Response(JSON.stringify({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(value)}]}}]}),{status:200});
 test('model chooses tonight time instead of a fixed fifteen-minute formula',async()=>{
   let sent;
   const generate=createPlanGenerator({apiKey:'test',now:()=>now,fetchImpl:async(_url,options)=>{sent=JSON.parse(options.body);return response(reply());}});
   const p=await generate(input);
-  assert.equal(p.source,'gemini');assert.equal(p.points.length,1);assert.equal(p.points[0].bedtime,'02:40');assert.equal(p.points[0].windDown,'02:10');assert.equal(p.finalGoal,'23:00');
-  assert.match(sent.systemInstruction.parts[0].text,/不能第一晚直接跳到最終目標/);assert.ok(JSON.parse(sent.contents[0].parts[0].text).adherence);
+  assert.equal(p.source,'openai');assert.equal(p.points.length,1);assert.equal(p.points[0].bedtime,'02:40');assert.equal(p.points[0].windDown,'02:10');assert.equal(p.finalGoal,'23:00');
+  assert.match(sent.instructions,/不能第一晚直接跳到最終目標/);assert.ok(JSON.parse(sent.input).adherence);
 });
 test('new daily factors and adherence reach the model, which may hold tonight',async()=>{
   let sent;
-  const generate=createPlanGenerator({apiKey:'test',now:()=>now,fetchImpl:async(_u,o)=>{sent=JSON.parse(JSON.parse(o.body).contents[0].parts[0].text);return response(reply('03:00'));}});
+  const generate=createPlanGenerator({apiKey:'test',now:()=>now,fetchImpl:async(_u,o)=>{sent=JSON.parse(JSON.parse(o.body).input);return response(reply('03:00'));}});
   const records=[{date:'2026-10-15',bedAt:'03:00',sleepAt:'03:45',insomnia:'yes',fatigue:5,mood:4,screenMinutes:50,caffeineAt:'17:00',napMinutes:40}];
   const p=await generate({...input,records});assert.equal(p.held,true);assert.equal(sent.records[0].insomnia,'yes');assert.equal(sent.records[0].caffeineAt,'17:00');assert.equal(sent.records[0].napMinutes,40);
 });
@@ -47,6 +47,9 @@ test('saved nightly agreement survives deadline and is the same target used by r
   assert.equal(assessNight(record,targets,after).eligible,true);
   const generate=createPlanGenerator({apiKey:'test',now:()=>after,fetchImpl:async()=>{throw new Error('Must not run');}});
   const frozen=await generate({...input,targets});assert.equal(frozen.locked,true);assert.equal(frozen.points[0].bedtime,'02:40');
+  assert.equal(frozen.source,'openai');
+  const oldTargets={ [input.asOf]:{...targets[input.asOf],source:'gemini'} };
+  const oldFrozen=await generate({...input,targets:oldTargets});assert.equal(oldFrozen.source,'gemini');assert.equal(oldFrozen.points[0].bedtime,'02:40');
 });
 test('AI cannot create a new bedtime that already passed tonight',()=>{
   const late=Date.parse('2026-10-16T02:50:00+08:00'),ctx=preparePlan(input,late);
@@ -55,6 +58,7 @@ test('AI cannot create a new bedtime that already passed tonight',()=>{
 test('cache changes on daily data, final goal or new night; saved plan is stable on reload',()=>{
   const key=planInputKey(input,[],input.asOf),p=validatePlanReply(reply(),preparePlan(input,now),now),cache={key,plan:p};
   assert.equal(cachedPlan(cache,key,input.asOf),p);
+  assert.equal(cachedPlan({key,plan:{...p,source:'gemini'}},key,input.asOf)?.source,'gemini');
   assert.equal(cachedPlan(cache,planInputKey(input,[{date:input.asOf,fatigue:4}],input.asOf),input.asOf),null);
   assert.notEqual(planInputKey({...input,targetBedtime:'23:30'},[],input.asOf),key);
   assert.equal(cachedPlan(cache,key,'2026-10-16'),null);
@@ -74,7 +78,7 @@ test('hold signals list only recorded reasons, and with none the model is told t
   const atGoal=['2026-10-13','2026-10-14','2026-10-15'].map(d=>day(d,'23:00',{sleepQuality:2}));
   assert.deepEqual(preparePlan({...input,currentBedtime:'23:00',targetBedtime:'23:30',records:atGoal},now).holdSignals,[]);
   let sent,system;
-  const generate=createPlanGenerator({apiKey:'test',now:()=>now,fetchImpl:async(_u,o)=>{const b=JSON.parse(o.body);system=b.systemInstruction.parts[0].text;sent=JSON.parse(b.contents[0].parts[0].text);return response(reply('02:10'));}});
+  const generate=createPlanGenerator({apiKey:'test',now:()=>now,fetchImpl:async(_u,o)=>{const b=JSON.parse(o.body);system=b.instructions;sent=JSON.parse(b.input);return response(reply('02:10'));}});
   await generate({...input,currentBedtime:'02:30',targetBedtime:'00:30',records:steady});
   assert.deepEqual(sent.holdSignals,[]);assert.match(system,/holdSignals 是空陣列時，今晚必須比參考起點提早 10 到 30 分鐘/);assert.match(system,/不是維持的理由/);assert.match(system,/不能出現 holdSignals、陣列、規定、界限/);
 });
