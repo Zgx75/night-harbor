@@ -1,3 +1,4 @@
+import {createFriendHub} from './friend-hub.js';
 import { PETS } from './progress.js';
 
 const statusNames={awake:'還醒著',sleeping:'準備睡了',up:'已起床',unknown:'尚未更新'};
@@ -6,8 +7,8 @@ const sortFields={onTime:'onTime',improvement:'improvement',streak:'currentStrea
 const DAY=86400000;
 const BOARD='/api/social/leaderboard?scope=friends&metric=onTime';
 
-export function createSocial({state,api,flush,render,toast,esc,user,confirmAction,onBadge,onGroupChange}) {
-  const ui={data:null,board:null,sort:'name',inviteQuery:'',open:{group:false},query:'',results:null,error:'',busy:false,loading:false,dirty:false,run:0};
+export function createSocial({state,api,flush,render,toast,esc,user,confirmAction,onBadge,onGroupChange,localDate,deliverGift}) {
+  const ui={data:null,board:null,sort:'name',rankBy:'currentStreak',inviteQuery:'',open:{group:false,leaderboard:false},query:'',results:null,error:'',busy:false,loading:false,dirty:false,run:0};
   const $=s=>document.querySelector(s);
   const onPage=()=>location.hash==='#social';
   const button=(label,op,attributes='')=>`<button class="button secondary small" type="button" data-social-op="${op}" ${attributes}>${label}</button>`;
@@ -23,7 +24,8 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
   const dotTone=p=>!p.shared||p.status==='unknown'?'quiet':p.status;
   const ago=ms=>{const m=Math.round((Date.now()-ms)/60000);return m<2?'剛剛':m<60?`${m} 分鐘前`:m<1440?`${Math.floor(m/60)} 小時前`:'超過一天前';};
   // Number shown as a dot on the navigation: friend and group invitations waiting for an answer.
-  const unseen=d=>d?d.requests.filter(r=>r.direction==='incoming').length+d.groupInvites.length:0;
+  const hub=createFriendHub({state,esc,localDate,user,deliverGift,confirmAction,ui,post,action,render});
+  const unseen=d=>d?d.requests.filter(r=>r.direction==='incoming').length+d.groupInvites.length+d.friends.filter(f=>f.harbor?.challenge?.incoming).length:0;
   const badge=()=>{if(onBadge)onBadge(unseen(ui.data));};
   function updateDashboard(data) {
     const first=ui.data===null,previous=ui.data?.group??null,next=data.group??null;
@@ -100,7 +102,7 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
   // One compact row: picture and name, then the score tags, then the buttons (the co-raising one only for teammates).
   function cardHTML(d,{friend:p,score}) {
     const when=p.shared&&p.status!=='unknown'&&p.updatedAt?` · ${ago(p.updatedAt)}`:'';
-    return `<article class="friend-card"><div class="friend-head">${avatar(p)}<div class="friend-who">${person(p)}<span class="social-status"><i class="friend-dot ${dotTone(p)}" aria-hidden="true"></i>${status(p)}${when}</span></div></div>${scoreChips(score)?`<div class="friend-scores">${scoreChips(score)}</div>`:''}<div class="friend-actions">${d.group?.members.some(m=>m.id===p.id)?'<a class="button secondary small" href="#group">共養夥伴：1</a>':''}${button('移除好友','remove',`data-user="${p.id}" data-name="${esc(p.displayName)}"`)}</div></article>`;
+    return `<article class="friend-card"><div class="friend-head">${avatar(p)}<div class="friend-who">${person(p)}<span class="social-status"><i class="friend-dot ${dotTone(p)}" aria-hidden="true"></i>${status(p)}${when}</span></div></div>${scoreChips(score)?`<div class="friend-scores">${scoreChips(score)}</div>`:''}<div class="friend-actions"><button class="button small" data-friend-action="visit" data-peer="${p.id}">拜訪與送禮</button>${d.group?.members.some(m=>m.id===p.id)?'<a class="button secondary small" href="#group">共養房間</a>':''}${button('移除好友','remove',`data-user="${p.id}" data-name="${esc(p.displayName)}"`)}</div></article>`;
   }
   function listHTML(d) {
     const rows=sortedFriends(d);
@@ -124,15 +126,37 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
       :`<div class="social-grid"><form id="social-create-group"><h3>建立小組</h3><label class="field">小組名稱<input name="name" required maxlength="24" placeholder="例如：月亮小隊"></label><label class="field">共養寵物<select name="petId">${PETS.map(p=>`<option value="${p.id}">${p.emoji} ${p.name}</option>`).join('')}</select></label><label class="field">寵物名字<input name="petName" required maxlength="16" placeholder="例如：麻糬"></label><button class="button small" type="submit">建立小組</button></form><form id="social-join-group"><h3>加入朋友的小組</h3><label class="field">邀請碼<input name="code" required maxlength="20" autocapitalize="characters" placeholder="輸入朋友提供的邀請碼"></label><button class="button small" type="submit">加入小組</button></form></div>${notice('每人同時參加一組，最多五人。個人寵物和金幣會保留。')}`;
     return `<section class="panel social-group"><details data-open="group" ${ui.open.group?'open':''}><summary><strong>共養小組</strong>：${g?`${esc(g.name)} · ${g.members.length} / 5 人`:'尚未加入'}</summary>${body}</details></section>`;
   }
+  function leaderboardHTML() {
+    const scores=[...(ui.board?.rows||[])].sort((a,b)=>b[ui.rankBy]-a[ui.rankBy]||a.username.localeCompare(b.username));
+    let previous,rank;
+    const rows=scores.map((row,i)=>{
+      if(row[ui.rankBy]!==previous)rank=i+1;
+      previous=row[ui.rankBy];
+      const own=row.id===user.id;
+      return `<tr><td>${rank}</td><th scope="row">${esc(row.displayName)}${own?'（你）':''}</th><td>${row.currentStreak} 晚</td><td>${row.longestStreak} 晚</td></tr>`;
+    }).join('');
+    const toggle=`<label class="field">排序<select id="streak-sort"><option value="currentStreak" ${ui.rankBy==='currentStreak'?'selected':''}>目前連續達標</option><option value="longestStreak" ${ui.rankBy==='longestStreak'?'selected':''}>最長連續達標</option></select></label>`;
+    return `<section class="panel"><details data-open="leaderboard" ${ui.open.leaderboard?'open':''}><summary><strong>連續達標排行榜</strong></summary><p class="notice">顯示你和有分享成績的好友。最長紀錄依帳號目前保留的睡眠資料計算。</p>${ui.board?`${toggle}<div class="table-wrap"><table><thead><tr><th scope="col">名次</th><th scope="col">帳號</th><th scope="col">目前連續</th><th scope="col">最長連續</th></tr></thead><tbody>${rows}</tbody></table></div>${scores.length===1?empty('目前只有你的成績。好友開啟分享後就會出現在這裡。'):''}`:empty(ui.loading?'正在讀取排行…':'暫時無法讀取排行，請按重新整理。')}<p><a class="text-button" href="#user">管理我的成績分享</a></p></details></section>`;
+  }
   function html() {
-    return `<div id="social-page"><div class="page-heading"><div><h1>我的好友清單</h1></div><button class="text-button" type="button" data-social-op="refresh" ${ui.loading?'disabled':''}>${ui.loading?'更新中…':'↻ 重新整理'}</button></div>${ui.error?`<div class="error-box" role="alert">${esc(ui.error)}</div>`:''}${ui.data?`${requestsHTML(ui.data)}${groupInvitesHTML(ui.data)}${addHTML()}${listHTML(ui.data)}${groupHTML(ui.data)}`:empty(ui.loading?'正在讀取好友與小組…':'尚未讀取資料，請按重新整理。')}</div>`;
+    return `<div id="social-page"><div class="page-heading"><div><h1>好友與共養</h1></div><button class="text-button" type="button" data-social-op="refresh" ${ui.loading?'disabled':''}>${ui.loading?'更新中…':'↻ 重新整理'}</button></div>${ui.error?`<div class="error-box" role="alert">${esc(ui.error)}</div>`:''}${ui.data?hub.html(ui.data,`${listHTML(ui.data)}${groupHTML(ui.data)}${leaderboardHTML()}`,`${requestsHTML(ui.data)}${groupInvitesHTML(ui.data)}${addHTML()}`):empty(ui.loading?'正在讀取好友與小組…':'尚未讀取資料，請按重新整理。')}</div>`;
   }
   function bind() {
     if(!onPage())return;
+    hub.bind();
+    if(state.preview){
+      // Visits and comparison are read-only. Disable actual writes on a copy.
+      document.querySelectorAll('#social-page [data-social-op]:not([data-social-op="refresh"]):not([data-social-op="copy"]),#social-page form :is(button,input,textarea),#social-page [data-friend-action]:not([data-friend-action="visit"]):not([data-friend-action="close"])').forEach(el=>el.disabled=true);
+    }
     document.querySelectorAll('#social-page form').forEach(el=>el.addEventListener('input',()=>{ui.dirty=true;}));
     document.querySelectorAll('#social-page details[data-open]').forEach(el=>el.addEventListener('toggle',()=>{ui.open[el.dataset.open]=el.open;}));
     $('#invite-filter')?.addEventListener('input',event=>{ui.inviteQuery=event.target.value;const list=$('#invite-list');if(list&&ui.data?.group)list.innerHTML=inviteListHTML(ui.data);});
     $('#social-sort')?.addEventListener('change',event=>{ui.sort=sortNames[event.target.value]?event.target.value:'name';render();});
+    $('#streak-sort')?.addEventListener('change',event=>{
+      ui.rankBy=event.target.value==='longestStreak'?'longestStreak':'currentStreak';
+      ui.open.leaderboard=true;
+      render();$('#streak-sort')?.focus();
+    });
     const form=(selector,fn)=>$(selector)?.addEventListener('submit',event=>{event.preventDefault();ui.dirty=false;const values=Object.fromEntries(new FormData(event.currentTarget));action(()=>fn(values));});
     form('#social-search-form',async values=>{ui.query=values.query;const result=await api('/api/social/search?q='+encodeURIComponent(ui.query));ui.results=result.users;});
     form('#social-create-group',values=>post('groups/create',values));
@@ -159,5 +183,5 @@ export function createSocial({state,api,flush,render,toast,esc,user,confirmActio
     document.querySelectorAll('[data-social-op]:not(#invite-list [data-social-op])').forEach(el=>el.addEventListener('click',()=>runOp(el)));
     $('#invite-list')?.addEventListener('click',event=>{const el=event.target.closest('[data-social-op]');if(el)runOp(el);});
   }
-  return {html,bind,refresh,group:()=>ui.data?.group||null,ready:()=>ui.data!==null,error:()=>ui.error,groupPet,canUpdate:()=>!ui.busy&&(!onPage()||!ui.dirty)};
+  return {html,bind,refresh,dashboard:()=>ui.data,group:()=>ui.data?.group||null,ready:()=>ui.data!==null,error:()=>ui.error,groupPet,canUpdate:()=>!ui.busy&&(!onPage()||!ui.dirty)};
 }

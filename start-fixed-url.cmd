@@ -7,5 +7,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node scripts/start-fixed-url.mjs
+node scripts/start-fixed-url.mjs --open
 pause

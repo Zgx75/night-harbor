@@ -5,11 +5,11 @@
 ## 啟動
 
 1. 先登入 [ngrok Domains](https://dashboard.ngrok.com/domains)，複製帳號專屬的免費開發網域。將完整 HTTPS 網址填入專案 `.env` 的 `PUBLIC_URL`，例如 `PUBLIC_URL=https://你的開發網域.ngrok-free.dev`。請勿使用含隨機前綴與 IP 數字的臨時網域；把臨時網址寫入設定並不能將它變成固定網域。
-2. 雙擊專案中的 `start-fixed-url.cmd`，或執行 `npm.cmd run public`。
+2. 雙擊專案中的 `start-fixed-url.cmd`。通道連上後，會在預設瀏覽器檢查並啟用新版，再開啟夜泊首頁。若使用 `npm.cmd run public`，請開啟終端機顯示的「開啟最新版」網址。
 3. 啟動器會在本機 `127.0.0.1:3001` 啟動夜泊，再由 ngrok 提供 HTTPS 網址。
 4. 第一次成功綁定網址後，會將網址保存到 `data/fixed-url.json`；下次用同一網址啟動，若回傳不同網址會停止，不會自動換網址。
 5. 手機使用 Wi-Fi 或行動網路皆可開啟該 HTTPS 網址。首次可能出現 ngrok 的網站提示，確認網址後點 Visit Site。
-6. 停止時在啟動視窗按 `Ctrl+C`。不需要再同時執行 `start.cmd` 或 `start-iphone.cmd`。
+6. 停止時在啟動視窗按 `Ctrl+C`。
 
 如果連線未成功，啟動器會明確顯示「尚未取得固定網址」，不會把本機位址當作固定網域。校園網路若阻擋 ngrok，可換另一個允許該連線的網路後重試。
 
@@ -20,7 +20,7 @@
 - 固定網址的服務會設定 Secure、HttpOnly、SameSite=Strict 登入 Cookie。
 - ngrok 接收外部 HTTPS 請求並轉送到本機服務，外部使用者仍需登入，才能讀取帳號資料。
 - 啟動時關閉 ngrok 的 HTTP request inspection，避免在本機檢視器保留登入密碼及個人請求內容。
-- 原本的本機及區網啟動器仍可使用；固定網址啟動器使用獨立本機連接埠，不更改它們的 Cookie 設定。
+- 固定網址服務使用獨立的本機連接埠。本機預覽與區網服務可分別使用 `npm.cmd start` 和 `npm.cmd run iphone`。
 
 ## ngrok 設定
 

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openAIReply } from './helpers/openai.mjs';
 import assert from 'node:assert/strict';
 import { lateDates, surveyDue, openSurvey, pendingSurvey, cooldownEnds, cleanAnswers, cleanSurveys, needsCareNote, roundGaps, hoursText, gapFacts, weekFactors } from '../public/factor-survey.js';
 import { createAdviceGenerator } from '../src/ai/advice.mjs';
@@ -114,8 +115,8 @@ test('reported times are converted to hours before the average bedtime of the la
 test('the model may only copy the hours and must not judge them against a general threshold', async () => {
   let system;
   const advise = createAdviceGenerator({ apiKey: 'test', fetchImpl: async (_u, o) => {
-    system = JSON.parse(o.body).systemInstruction.parts[0].text;
-    return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answer: '這週有五晚達標。', suggestions: [{ title: '提早收心', detail: '下週試著提早十五分鐘開始收心。', sourceIds: ['K2'] }] }) }] } }] }));
+    system = JSON.parse(o.body).instructions;
+    return openAIReply({ answer: '這週有五晚達標。', suggestions: [{ title: '提早收心', detail: '下週試著提早十五分鐘開始收心。', sourceIds: ['K2'] }] });
   } });
   await advise({ question: '請寫這一週的作息回顧與咖啡因觀察。', records: [], asOf: today, reportContext: { mode: 'weeklyReply' } });
   assert.match(system, /只能照抄來描述那幾晚/); assert.match(system, /不能說這個間隔太短/); assert.match(system, /不能套用一般門檻/);

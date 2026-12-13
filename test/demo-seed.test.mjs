@@ -16,7 +16,7 @@ test('the demo history is the same every time and tells the intended story', () 
 });
 
 test('seeding a server gives a complete demo: reviews, coins, friends, a group and a pending request', async t => {
-  const app = createApp({ apiKey: '', dbPath: ':memory:' });
+  const app = createApp({ apiKey: '', dbPath: ':memory:', demoMode: true });
   await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => app.close(resolve)));
   const base = `http://127.0.0.1:${app.address().port}`;
@@ -30,6 +30,7 @@ test('seeding a server gives a complete demo: reviews, coins, friends, a group a
     return r.json();
   };
   await call('/api/auth/login', { username: DEMO_USER, password: DEMO_PASSWORD });
+  assert.equal((await call('/api/health')).demoMode, true);
   const { profile } = await call('/api/profile'), today = taipeiToday();
   assert.equal(profile.records.length, 24);
   assert.ok(profile.economy.credits.length >= 10, 'the server settled coins from the records');
@@ -46,6 +47,8 @@ test('seeding a server gives a complete demo: reviews, coins, friends, a group a
   assert.equal(social.group.name, '月亮小隊');assert.equal(social.group.members.length, 2);
   assert.equal(social.group.pendingInvites[0].username, 'nana');
   assert.ok(social.group.economy.placed.length >= 4, 'the group room is furnished');
+  assert.equal(social.group.unlimited, true);
+  assert.ok(social.group.activity.some(event => event.action === 'placed'));
 
   // Running it again changes nothing that should stay (no duplicate friends, one group).
   await seedDemo({ base, log: () => {} });

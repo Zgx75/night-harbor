@@ -1,4 +1,5 @@
 import { ONBOARDING_VERSION, FREQUENCY, TRAITS, WELLBEING, CAFFEINE, ALCOHOL, EXERCISE_TIME, INTENSITY, LATE_REASONS, CHRONOTYPES, validateStep, cleanAnswers, cleanOnboarding, clockOf, hours } from './onboarding.js';
+import { personality,TYPES } from './harbor.js';
 import { PETS, petTransaction } from './progress.js';
 
 const STEPS = ['平常的作息', '睡眠與生活感受', '咖啡因、酒精與運動', '目標與夥伴'];
@@ -43,6 +44,7 @@ export function createOnboarding(ctx) {
 
   function resultHTML() {
     const o = state.onboarding, d = o.derived, a = o.answers;
+    const t=TYPES[personality(state,new Date(Date.now()+8*3600000).toISOString().slice(0,10)).id];
     const h = m => m == null ? '—' : `${hours(m)} 小時`;
     const metric = (label, value, note) => `<article><small>${label}</small><strong class="metric-text">${value}</strong><span>${note}</span></article>`;
     return `<section class="panel"><h2>你的作息起點</h2><div class="report-metrics">
@@ -51,7 +53,8 @@ export function createOnboarding(ctx) {
       ${metric('每週平均睡眠', h(d.weeklyDuration), `上課日 ${h(d.workDuration)} · 非上課日 ${h(d.freeDuration)}`)}
       </div><p class="notice">依 MCTQ（Munich ChronoType Questionnaire）的睡眠中點計算。偏早、中間、偏晚的分界（03:30、05:30）是本產品自訂，用來描述傾向，不是醫學分型或診斷。睡眠時長以入睡到起床估算，不等於實際睡著的時數。</p>
       <p>已把最終方向設為 <strong>${esc(a.targetBedtime)}</strong> 上床，目前起點為 <strong>${esc(state.settings.currentBedtime)}</strong>。AI 會參考這份問卷與之後的每日紀錄，安排今晚的一小步。</p>
-      <div class="form-actions"><a class="button" href="#pet">開始使用夜泊${icon('arrow')}</a><a class="text-button" href="#plan">查看今晚作息</a></div></section>`;
+      ${t?`<a href="#personality" class="onboard-type"><span>${t[0]}</span><div><strong>${t[1]}</strong><p>${t[2]}</p>查看我的人格卡 →</div></a>`:''}
+      <div class="form-actions"><a class="button" href="#pet">開始使用夜泊${icon('arrow')}</a><a class="text-button" href="#logs">查看今晚作息</a></div></section>`;
   }
 
   function html() {

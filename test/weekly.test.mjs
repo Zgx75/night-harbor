@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openAIReply } from './helpers/openai.mjs';
 import assert from 'node:assert/strict';
 import { weeklyFacts, weeklyQuestion } from '../src/reports/weekly.mjs';
 import { weekFactors } from '../public/factor-survey.js';
@@ -66,8 +67,8 @@ test('saved replies are validated and unsafe links are refused', () => {
 test('the model rules forbid causes and ask for one step', async () => {
   let system;
   const advise = createAdviceGenerator({ apiKey: 'test', fetchImpl: async (_u, o) => {
-    system = JSON.parse(o.body).systemInstruction.parts[0].text;
-    return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answer: '這週有五晚達標。', suggestions: [{ title: '提早收心', detail: '下週試著提早十五分鐘開始收心。', sourceIds: ['K2'] }] }) }] } }] }));
+    system = JSON.parse(o.body).instructions;
+    return openAIReply({ answer: '這週有五晚達標。', suggestions: [{ title: '提早收心', detail: '下週試著提早十五分鐘開始收心。', sourceIds: ['K2'] }] });
   } });
   const h = history(7);
   const facts = weeklyFacts({ asOf: today, ...h }, now);

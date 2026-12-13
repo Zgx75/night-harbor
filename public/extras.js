@@ -1,21 +1,21 @@
+import {scenery} from './scenery.js';
+import {crest} from './harbor.js';
 import { lineText, weeklySummary, weeklySuggestion, weeklyRecapDue, monthlySummary, monthlySuggestion, monthlyRecapDue } from './responses.js';
 import { weekFactors, hoursText, LEGACY_BAND_LABELS } from './factor-survey.js';
+import { isAiPlanSource } from './plan-state.js';
 import { PETS,FURNITURE,careForPet,RENAME_COST,affectionNow,growth as growthPoints,POINTS_PER_LEVEL,SLEEP_POINTS,CARE_POINTS,CARE_LEVEL,itemSpot,clampSpot,iconSize,FLOOR_RATIO,balance,level,normaliseEconomy,petTransaction,awardNight,assessNight,formatClock,nightMinute,nightInstant,addDays,snapshotTargets } from './progress.js';
 
 export function createExtras(ctx) {
-  const {state,api,persist,render,toast,esc,icon,localDate,userId,confirmAction,groupRoom}=ctx;
+  const {state,api,persist,render,toast,esc,icon,localDate,userId,confirmAction,groupRoom,companion}=ctx;
   const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
   const when=s=>new Date(s+'T12:00:00').toLocaleDateString('zh-TW',{month:'numeric',day:'numeric'});
   const n=value=>value==null?'—':Number(value).toFixed(1);
-  // TEMP, for trying out the shop: coins are unlimited, so buying and feeding cost nothing.
-  // Set this to false to bring the real coin economy back. It only affects this browser's pet and shop;
-  // the server's coin ledger and the group coins are untouched.
-  const UNLIMITED_COINS=true;
-  const canAfford=(e,cost)=>UNLIMITED_COINS||balance(e)>=cost;
-  const coinText=e=>UNLIMITED_COINS?'∞':balance(e);
+  const unlimitedCoins=()=>state.health?.demoMode===true;
+  const canAfford=(e,cost)=>unlimitedCoins()||balance(e)>=cost;
+  const coinText=e=>unlimitedCoins()?'∞':balance(e);
   // With unlimited coins the purchase runs against a stand-in balance and leaves no charge behind.
   function spend(economy,event) {
-    if(!UNLIMITED_COINS)return petTransaction(economy,event);
+    if(!unlimitedCoins())return petTransaction(economy,event);
     const next=petTransaction({...economy,bonusCredits:[...economy.bonusCredits,{id:'test-funds',type:'group',amount:1000000}]},event);
     return {...next,bonusCredits:economy.bonusCredits,transactions:economy.transactions};
   }
@@ -24,20 +24,35 @@ export function createExtras(ctx) {
   let roomKind='me';
   let roomKey=null;
   const inGroup=()=>roomKind==='group';
-  const groupData=()=>groupRoom?.data()||null;
+  function groupData(){
+    const group=groupRoom?.data()||null;
+    const island=state.preview?.island;
+    if(!island)return group;
+    const g=group||{id:'preview',name:'月亮小隊',members:[],unlimited:true,economy:normaliseEconomy({pet:{id:'rabbit',name:'糯米糰'}})};
+    const economy=normaliseEconomy(g.economy);
+    if(!island.unlocked){
+      economy.inventory=economy.inventory.filter(id=>id!=='isle');
+      economy.placed=economy.placed.filter(id=>id!=='isle');
+      return {...g,island,economy};
+    }
+    if(!economy.inventory.includes('isle'))economy.inventory.push('isle');
+    if(!economy.placed.includes('isle'))economy.placed.push('isle');
+    economy.layout.isle={x:.33,y:.78};
+    return {...g,island,economy};
+  }
   const roomEconomy=()=>inGroup()?(groupData()?.economy||null):state.economy;
   const roomBalance=()=>inGroup()?(groupData()?.balance??0):balance(state.economy);
-  const roomUnlimited=()=>inGroup()?Boolean(groupData()?.unlimited):UNLIMITED_COINS;
+  const roomUnlimited=()=>inGroup()?Boolean(groupData()?.unlimited):unlimitedCoins();
   const roomCoinText=()=>inGroup()?(groupData()?.unlimited?'∞':String(roomBalance())):coinText(state.economy);
   const roomCoinWords=()=>roomUnlimited()?'無限':String(roomBalance());
   const roomAfford=cost=>inGroup()?(Boolean(groupData()?.unlimited)||roomBalance()>=cost):canAfford(state.economy,cost);
   const roomDay=()=>inGroup()?new Date(Date.now()+8*3600000).toISOString().slice(0,10):localDate();
   const stageKey=()=>inGroup()?`night-harbor-pet-stage-group-${groupData()?.id}`:`night-harbor-pet-stage-${userId}`;
   const shopHash=()=>inGroup()?'#groupshop':'#shop';
-  const canRename=()=>!inGroup()||groupData()?.ownerId===userId;
+  const canRename=()=>!inGroup()||(!state.preview&&groupData()?.ownerId===userId);
   function rememberTarget() {
-    if(state.plan?.source!=='gemini')return;
-    const next=snapshotTargets(state.targets,(state.plan?.points||[]).slice(0,1).map(p=>({...p,source:'gemini',reason:state.plan.message})));
+    if(!isAiPlanSource(state.plan?.source))return;
+    const next=snapshotTargets(state.targets,(state.plan?.points||[]).slice(0,1).map(p=>({...p,source:state.plan.source,reason:state.plan.message})));
     if(JSON.stringify(next)===JSON.stringify(state.targets))return;
     state.targets=next;persist();
   }
@@ -62,6 +77,7 @@ export function createExtras(ctx) {
   let growth=null;
   function currentStage(pet) {
     const stage=stageOf(level(roomEconomy()));
+    if(state.preview)return stage;
     const key=stageKey();
     let seen=0;
     try{seen=Number(localStorage.getItem(key))||0;}catch{/* Remembering is optional. */}
@@ -178,19 +194,21 @@ export function createExtras(ctx) {
     $('#mood-note').textContent=moodNote(mood);
     const into=growthPoints(e)%POINTS_PER_LEVEL,levelBar=$('#growth-bar');
     if(levelBar){levelBar.value=into;levelBar.setAttribute('aria-label',`距離下一級的成長進度 ${into} / ${POINTS_PER_LEVEL}`);}
-    const button=$('#feed-pet');if(button)button.disabled=!roomAfford(5)||mood>=100;
+    const button=$('#feed-pet');if(button)button.disabled=Boolean(state.preview&&inGroup())||!roomAfford(5)||mood>=100;
     const levelText=$('#level-text');if(levelText)levelText.textContent=`Lv.${lv} · 一起完成 ${e.credits.length} 晚約定`;
     const wallet=$('.coin-wallet');if(wallet){wallet.textContent=`🪙 ${roomCoinText()}`;wallet.setAttribute('aria-label',`目前 ${roomCoinWords()} 枚金幣`);}
     const pet=$('.room-pet'),stage=stageOf(lv);
+    const cap=$('.pet-crest');if(cap)cap.textContent=crest(e,inGroup()?'auto':state.harbor.look);
+    if($('#pet-feeling'))$('#pet-feeling').textContent=companion.feeling(mood);
     if(pet&&Number(pet.dataset.stage)!==stage){
       pet.dataset.stage=stage;
-      try{localStorage.setItem(stageKey(),String(stage));}catch{/* Remembering is optional. */}
+      try{if(!state.preview)localStorage.setItem(stageKey(),String(stage));}catch{/* Remembering is optional. */}
     }
   }
   setInterval(refreshCare,60000);
   // The room shows the time of day, faintly, on a seven-segment display drawn as shapes (no font file is needed,
   // and it scales with the room). The colon blinks once a second from CSS. It only reads the clock; nothing counts down.
-  const clockText=()=>{const d=new Date();return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;};
+  const clockText=()=>{const d=new Date(companion.moment().now);return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;};
   const SEGMENTS={
     a:'7,5 12,0 44,0 49,5 44,10 12,10', g:'7,50 12,45 44,45 49,50 44,55 12,55', d:'7,95 12,90 44,90 49,95 44,100 12,100',
     f:'5,7 10,12 10,43 5,48 0,43 0,12', e:'5,52 10,57 10,88 5,93 0,88 0,57',
@@ -219,6 +237,17 @@ export function createExtras(ctx) {
     state.layoutDraft=null;
     state.placedDraft=null;
   }
+  const activityTime=new Intl.DateTimeFormat('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  function groupActivityHTML() {
+    const rows=groupData()?.activity||[];
+    if(!rows.length)return '<p class="notice">餵食或佈置房間後，照顧紀錄會出現在這裡。</p>';
+    return `<ul class="factor-list">${rows.map(row=>{
+      const item=FURNITURE.find(f=>f.id===row.itemId)?.name||'家具';
+      const action={feed:'餵了共養夥伴',layout:'重新佈置了房間',placed:`擺放了${item}`,stored:`收起了${item}`}[row.action];
+      const actor=row.userId===userId?'你':row.displayName;
+      return `<li><span>${esc(actor)}${esc(action)}</span><small>${activityTime.format(row.createdAt)}</small></li>`;
+    }).join('')}</ul>`;
+  }
   function petHTML(page='pet') {
     if(page==='personal'&&!state.economy.pet)page='pet';
     const g=groupData();
@@ -241,12 +270,15 @@ export function createExtras(ctx) {
     const actions=state.decorating?'':`<span class="nameplate-actions"><a class="button small shop-entry" href="${shopHash()}">${icon('shop')}商店</a><button class="button secondary small decorate-open" type="button" id="decorate-start">佈置房間</button></span>`;
     const nameplate=`<div class="pet-nameplate"><h2>${canRename()?nameButton(pet.name):esc(pet.name)}</h2><span class="chip gold"><span id="level-text">Lv.${level(e)} · 一起完成 ${e.credits.length} 晚約定</span><progress id="growth-bar" class="growth-bar" max="${POINTS_PER_LEVEL}" value="${growthPoints(e)%POINTS_PER_LEVEL}" aria-label="距離下一級的成長進度 ${growthPoints(e)%POINTS_PER_LEVEL} / ${POINTS_PER_LEVEL}"></progress></span>${actions}</div>`;
     const bubble=!inGroup()&&todayLine()?`<p class="pet-bubble" role="status"><span class="visually-hidden">${esc(pet.name)}說：</span>${esc(todayLine())}</p>`:'';
-    const room=`<section class="pet-room${state.decorating?' is-decorating':''}" aria-label="${esc(pet.name)}的房間"><div class="room-window" aria-hidden="true"><span>☾</span><i>✧</i></div><div class="room-floor" aria-hidden="true"></div><div class="room-rug" aria-hidden="true"></div><div class="room-clock" aria-hidden="true" data-time="${clockText()}">${clockSVG(clockText())}</div>${furniture()}${state.decorating?'':`${bubble}<button type="button" class="room-pet" data-stage="${stage}" aria-label="${esc(p.name)} ${esc(pet.name)}，點一下會抖一抖"><span class="pet-body">${p.emoji}</span></button>`}<span class="room-spark room-spark-one" aria-hidden="true">✧</span><span class="room-spark room-spark-two" aria-hidden="true">·</span></section>`;
+    const {phase,sleeps}=companion.moment();
+    const ornament=crest(e,inGroup()?'auto':state.harbor.look);
+    const room=`<section data-scene="${state.harbor.scene}" data-phase="${phase}" data-sleep="${sleeps}" class="pet-room${state.decorating?' is-decorating':''}" aria-label="${esc(pet.name)}的房間">${scenery(state.harbor.scene,phase)}<div class="room-floor" aria-hidden="true"></div><div class="room-rug" aria-hidden="true"></div><div class="room-clock" aria-hidden="true" data-time="${clockText()}">${clockSVG(clockText())}</div>${furniture()}${state.decorating?'':`${bubble}<button type="button" class="room-pet" data-stage="${stage}" aria-label="${esc(p.name)} ${esc(pet.name)}，${sleeps?'睡著了':'點一下會抖一抖'}"><span class="pet-body">${p.emoji}<i class="pet-crest" aria-hidden="true">${ornament}</i></span><i class="pet-zzz" aria-hidden="true">Z zz</i></button>`}<span class="room-spark room-spark-one" aria-hidden="true">✧</span><span class="room-spark room-spark-two" aria-hidden="true">·</span></section>`;
     const roomLink=inGroup()&&state.economy.pet?'<a class="button secondary group-entry" href="#personal">我的個人房間</a>'
       :page==='personal'&&g?`<a class="button secondary group-entry" href="#pet">${esc(g.economy.pet.name)}的共養房間 →</a>`:'';
     const entry=!state.decorating&&roomLink?`<div class="group-entry-slot">${roomLink}</div>`:'';
     const care=`<div class="pet-care"><div><span class="care-label">${inGroup()?'和大家相處的滿足感':'和你相處的滿足感'}</span><progress id="mood-bar" max="100" value="${mood}" aria-label="滿足感 ${mood} / 100"></progress><small id="mood-note">${moodNote(mood)}</small></div><button class="button gold-button" id="feed-pet" ${!roomAfford(5)||mood>=100?'disabled':''}>🥕 餵牠吃點心 · 5 🪙</button></div>`;
-    return `${heading}${nameplate}${room}${entry}${roomTools()}${care}`;
+    const activity=inGroup()&&!state.decorating?`<section class="panel"><h2>共養動態</h2><div id="group-activity">${groupActivityHTML()}</div></section>`:'';
+    return `${heading}${state.decorating?'':companion.strip()}${nameplate}${room}${state.decorating?'':companion.tools(mood,inGroup())}${entry}${roomTools()}${care}${state.decorating?'':companion.deck(inGroup()?g:null)+activity}`;
   }
   function shopHTML(kind='me') {
     roomKind=kind;
@@ -254,7 +286,7 @@ export function createExtras(ctx) {
     const e=roomEconomy(),pet=e.pet;
     const heading=`<div class="page-heading"><div><h1>${inGroup()?'共養商店':'商店'}</h1>${pet?`<p>專屬${esc(pet.name)}房間的商店</p>`:''}</div><span class="coin-wallet" aria-label="目前 ${roomCoinWords()} 枚金幣">🪙 ${roomCoinText()}</span></div>`;
     if(!pet)return `${heading}<section class="panel"><h2>先領養一位小夥伴</h2><p>有了小夥伴，才能替牠布置房間。</p><div class="form-actions"><a class="button secondary small" href="#pet">去選一位夥伴</a></div></section>`;
-    const cards=FURNITURE.map(f=>{
+    const cards=FURNITURE.filter(f=>!f.exclusive||e.inventory.includes(f.id)).map(f=>{
       const owned=e.inventory.includes(f.id),equipped=e.placed.includes(f.id);
       return `<article class="shop-card"><div class="furniture-emoji" data-icon="${iconSize(f)}" aria-hidden="true">${f.emoji}</div><h3>${f.name}</h3><p>${owned?'已收藏':f.cost+' 枚金幣'}</p><button class="button ${owned?(equipped?'placed':'gold-button'):''} small full-width" data-shop="${f.id}" data-shop-action="${owned?'equip':'buy'}" ${!owned&&!roomAfford(f.cost)?'disabled':''}>${owned?(equipped?'已擺放 · 收起':'擺進房間'):'帶回家'}</button></article>`;
     }).join('');
@@ -291,7 +323,7 @@ export function createExtras(ctx) {
     const sourceLink=s=>`<a class="source-link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.publisher)} ↗</a>`;
     let body;
     if(state[kind+'Busy'])body=`<p class="notice" role="status">正在整理${P.word}的回顧…</p>`;
-    else if(r)body=`<p class="notice">${when(r.start)} — ${when(r.end)} 的回顧 · ${P.every}</p><p class="answer-text">${esc(r.answer)}</p>${r.suggestion?`<article class="advice-item"><h3>${P.next}可以試試：${esc(r.suggestion.title)}</h3><p>${esc(r.suggestion.detail)}</p>${r.sources.map(sourceLink).join('')}</article>`:''}<p class="notice">由 AI 根據上面的統計與追問整理，不是醫療建議；數字以程式計算為準。</p>`;
+    else if(r)body=`<p class="notice">${when(r.start)} — ${when(r.end)} 的回顧 · ${P.every}</p><p class="answer-text">${esc(r.answer)}</p>${r.suggestion?`<article class="advice-item"><h3>${P.next}可以試試：${esc(r.suggestion.title)}</h3><p>${esc(r.suggestion.detail)}</p>${r.sources.map(sourceLink).join('')}</article>`:''}<p class="notice">${state.health?.demoMode?'示範帳號可能包含預先寫好的範例回顧。':'AI 根據統計與追問整理。'}僅供生活參考，數字以程式計算為準。</p>`;
     else if(!summary.complete)body=fixed;
     else body=`${fixed}${state[kind+'Error']?`<p class="notice">AI 回顧暫時無法產生（${esc(state[kind+'Error'])}），先顯示固定建議，下次開啟會再試。</p>`:''}`;
     return `<section class="panel ai-report"><h2>${P.word}的回顧</h2>${body}</section>`;
@@ -299,7 +331,7 @@ export function createExtras(ctx) {
   // Generates the reply once per period (7 or 28 days) when the period has enough data.
   async function maybeRecap(kind) {
     const P=PERIODS[kind], date=localDate();
-    if(state[kind+'Busy']||state[kind+'Tried']===date||!navigator.onLine||!P.due(state[P.key],date))return;
+    if(state.preview||!state.health?.configured||state[kind+'Busy']||state[kind+'Tried']===date||!navigator.onLine||!P.due(state[P.key],date))return;
     if(!P.summary(state.records,state.targets,date).complete)return;
     state[kind+'Busy']=true;state[kind+'Error']='';state[kind+'Tried']=date;render();
     try{
@@ -330,7 +362,7 @@ export function createExtras(ctx) {
   }
   function reportsHTML() {
     const mode=state.reportMode==='monthly'?'monthly':'weekly';
-    return `<div class="page-heading"><div><h1>睡眠回報</h1><p>每天的回報交給小夥伴；這裡看每週、每月有紀錄支持的變化。</p></div></div><div class="report-tabs" role="tablist" aria-label="回報週期"><button role="tab" aria-selected="${mode==='weekly'}" data-report-mode="weekly">每週回顧</button><button role="tab" aria-selected="${mode==='monthly'}" data-report-mode="monthly">每月回顧</button></div>${mode==='monthly'?monthlyHTML():weeklyHTML()}`;
+    return `<div class="report-tabs" role="tablist" aria-label="回報週期"><button role="tab" aria-selected="${mode==='weekly'}" data-report-mode="weekly">每週回顧</button><button role="tab" aria-selected="${mode==='monthly'}" data-report-mode="monthly">每月回顧</button></div>${mode==='monthly'?monthlyHTML():weeklyHTML()}`;
   }
   // The pet strolls around the floor of its room and shakes a few times when it is touched.
   // Its motion is the point of this page, so it keeps moving even when the system asks for reduced motion.
@@ -351,6 +383,24 @@ export function createExtras(ctx) {
     // A re-render brings a fresh element: put it back where the pet was instead of snapping to the middle.
     const first=limits();
     place(Math.min(first.maxX,Math.max(first.minX,spot?.x??room.clientWidth/2)),Math.min(first.maxY,Math.max(first.minY,spot?.y??(first.minY+first.maxY)/2)),0);
+    if(room.dataset.sleep==='true'){
+      const bed=room.querySelector('.room-bed');
+      const target=()=>{
+        const bounds=limits(),x=bed?.offsetLeft||room.clientWidth/2;
+        const y=bed?room.clientHeight-bed.offsetTop-pet.offsetHeight*.4:room.clientHeight*.12;
+        return [Math.max(bounds.minX,Math.min(bounds.maxX,x)),Math.max(0,y)];
+      };
+      pet.classList.add('is-walking');
+      const duration=window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:1.65;
+      void pet.offsetWidth;
+      place(...target(),duration);
+      wanderTimer=setTimeout(()=>{
+        if(!pet.isConnected)return;
+        pet.classList.remove('is-walking');pet.classList.add('is-asleep');
+      },duration*1000);
+      pet.onclick=()=>toast('噓，'+roomEconomy().pet.name+'正在做夢。');
+      return;
+    }
     const rest=()=>{
       if(!pet.isConnected)return;
       pet.classList.remove('is-walking');
@@ -407,18 +457,25 @@ export function createExtras(ctx) {
       const before=level(roomEconomy());
       try{await groupRoom.act({type:'feed'});}catch(error){toast(error.message);return;}
       refreshCare();
+      const activity=$('#group-activity');if(activity)activity.innerHTML=groupActivityHTML();
+      companion.refreshIsland(groupData());
       if(petReact)petReact();
       if(level(roomEconomy())>before)toast(`共養夥伴升到 Lv.${level(roomEconomy())}！`);
       return;
     }
     const old=state.economy,before=level(old);
-    try{state.economy=careForPet(old,{sleep:sleepOf(),offset:clockOffset(),day:localDate(),free:UNLIMITED_COINS});}catch(error){toast(error.message);return;}
+    try{state.economy=careForPet(old,{sleep:sleepOf(),offset:clockOffset(),day:localDate(),free:unlimitedCoins()});}catch(error){toast(error.message);return;}
     if(!persist()){state.economy=old;return;}
     refreshCare();
     if(petReact)petReact();
+    companion.refreshTasks();
     if(level(state.economy)>before)toast(`小夥伴升到 Lv.${level(state.economy)}！`);
   }
   function bind(page) {
+    if(state.preview&&inGroup()&&['group','groupshop','pet'].includes(page)){
+      $$('#decorate-start,#feed-pet,[data-shop]').forEach(el=>el.disabled=true);
+      $('.page-heading')?.insertAdjacentHTML('afterend','<p class="notice preview-note">共養房間暫時只供參觀。退出預演後就能和好友一起照顧。</p>');
+    }
     $('#retry-group-room')?.addEventListener('click',groupRoom.retry);
     const roomPage=page==='pet'||page==='group'||page==='personal';
     if(!roomPage){stopWander();resetDecoration();roomKey=null;}
@@ -472,5 +529,5 @@ export function createExtras(ctx) {
       $$('[data-report-mode]').forEach(el=>el.addEventListener('click',()=>{state.reportMode=el.dataset.reportMode;render();}));
     }
   }
-  return {petHTML,shopHTML,reportsHTML,bind,rememberTarget,awardRecord};
+  return {petHTML,shopHTML,reportsHTML,bind,rememberTarget,awardRecord,refreshCare};
 }

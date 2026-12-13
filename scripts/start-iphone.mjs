@@ -38,7 +38,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       console.log('3. 點「分享」→「加入主畫面」→「新增」。');
       console.log('\n請保持電腦及此視窗開啟，按 Ctrl+C 結束。');
       console.log('此區網 HTTP 模式支援連線使用；離線啟動需要 HTTPS。');
-      console.log(`Gemini: ${process.env.GEMINI_API_KEY?.trim() ? 'configured' : 'not configured; see README.md'}`);
+      console.log(`OpenAI: ${process.env.OPENAI_API_KEY?.trim() ? 'configured' : 'not configured; see README.md'}`);
       if (addresses.length > 1) {
         console.log('\n偵測到多張網卡。若手機無法連線，請確認所選網卡與 Wi-Fi 同一網段：');
         for (const value of addresses) console.log(`  ${value.name}: ${value.address}`);

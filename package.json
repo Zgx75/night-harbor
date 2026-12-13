@@ -14,7 +14,11 @@
     "dev": "node --watch src/server.mjs",
     "test": "node --test test/*.test.mjs",
     "check": "node scripts/check.mjs",
+    "compare:rag": "node scripts/compare-rag.mjs",
+    "eval:rag": "node scripts/evaluate-rag.mjs",
     "demo": "node scripts/start-demo.mjs",
+    "demo:live": "node scripts/start-demo.mjs --memory",
+    "demo:local": "node scripts/start-demo.mjs --memory --local",
     "demo:reset": "node scripts/start-demo.mjs --reset"
   }
 }

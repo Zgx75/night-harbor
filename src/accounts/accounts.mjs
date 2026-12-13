@@ -11,6 +11,8 @@ import { createSocialStore } from '../community/social.mjs';
 import { cleanOnboarding } from '../../public/onboarding.js';
 import { cleanFeedback, cleanWeeklyRecap, cleanMonthlyRecap } from '../../public/responses.js';
 import { cleanSurveys } from '../../public/factor-survey.js';
+import { cleanHarbor } from '../../public/harbor.js';
+import { cleanSleepExperiment } from '../../public/sleep-experiment.js';
 
 const derive = promisify(scrypt);
 const HASH_OPTIONS = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -24,7 +26,7 @@ function credentials(data) {
   if (typeof data.password !== 'string' || data.password.length < 8 || data.password.length > 128) inputError('密碼請使用 8 到 128 個字元。');
   return { username, password: data.password };
 }
-export function cleanProfile(value) {
+export function cleanProfile(value, now = Date.now()) {
   if (!validObject(value)) throw new AppError(400, 'PROFILE_INPUT', '帳號資料格式有誤。');
   const s = validObject(value.settings) ? value.settings : {};
   const settings = {};
@@ -57,10 +59,16 @@ export function cleanProfile(value) {
   let factorSurveys;
   try { factorSurveys = cleanSurveys(value.factorSurveys ?? []); }
   catch (error) { if (error.code === 'FACTOR_SURVEY') throw new AppError(400, 'PROFILE_INPUT', error.message); throw error; }
-  return { settings, records: cleanRecords(value.records ?? []), closures: cleanClosures, economy: normaliseEconomy(value.economy), targets: cleanTargets(value.targets ?? {}), aiPlan, onboarding, petFeedback, factorSurveys, weeklyRecap, monthlyRecap };
+  let sleepExperiment,harbor;
+  try { harbor=cleanHarbor(value.harbor,new Date(now+14*3600000).toISOString().slice(0,10));
+    sleepExperiment = cleanSleepExperiment(value.sleepExperiment, new Date(now + 14 * 3600000).toISOString().slice(0, 10)); }
+  catch (error) { throw new AppError(400, 'PROFILE_INPUT', error.message); }
+  return { settings, records: cleanRecords(value.records ?? []), closures: cleanClosures, economy: normaliseEconomy(value.economy), targets: cleanTargets(value.targets ?? {}), aiPlan, onboarding, petFeedback, factorSurveys, weeklyRecap, monthlyRecap, sleepExperiment, harbor };
 }
 
-export function createAccountStore({ filename, now = Date.now, unlimitedGroupCoins = false } = {}) {
+export function createAccountStore({ filename, now = Date.now, unlimitedGroupCoins = false, demoMode = false } = {}) {
+  // Cookies are shared by ports on the same host. Keep a local demo login separate.
+  const sessionName=demoMode?'night_harbor_demo':'night_harbor_session';
   if (filename !== ':memory:') mkdirSync(path.dirname(filename), { recursive: true });
   const db = new DatabaseSync(filename);
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
@@ -123,7 +131,7 @@ export function createAccountStore({ filename, now = Date.now, unlimitedGroupCoi
     return session(publicUser(row));
   }
   function tokenFrom(req) {
-    const raw = req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith('night_harbor_session='))?.split('=')[1];
+    const raw = req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(sessionName+'='))?.split('=')[1];
     return typeof raw === 'string' && /^[A-Za-z0-9_-]{43}$/.test(raw) ? raw : null;
   }
   function currentUser(req) {
@@ -139,7 +147,7 @@ export function createAccountStore({ filename, now = Date.now, unlimitedGroupCoi
   }
   function cookie(req, token = '') {
     const secure = req.socket.encrypted || process.env.SECURE_COOKIES === '1';
-    return `night_harbor_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_MS / 1000 : 0}${secure ? '; Secure' : ''}`;
+    return `${sessionName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_MS / 1000 : 0}${secure ? '; Secure' : ''}`;
   }
   function logout(req) {
     const token = tokenFrom(req);
@@ -151,7 +159,7 @@ export function createAccountStore({ filename, now = Date.now, unlimitedGroupCoi
   }
   function saveProfile(userId, data) {
     if (!Number.isSafeInteger(data.revision) || data.revision < 0) throw new AppError(400, 'PROFILE_INPUT', '資料版本格式有誤。');
-    const clean = cleanProfile(data.profile);
+    const clean = cleanProfile(data.profile, now());
     db.exec('BEGIN IMMEDIATE');
     try {
       const previous = profile(userId);

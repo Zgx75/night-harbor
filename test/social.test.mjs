@@ -153,11 +153,27 @@ test('leaderboards require sharing, allow ties, compute cross-midnight progress 
   const dates=Array.from({length:14},(_,i)=>addDays('2026-11-10',i-13)),p=sleepingProfile(dates,'00:10','00:30');
   p.records.slice(0,7).forEach(r=>r.bedAt='01:10');await save(a,p);await save(b,p);
   let d=await read(a,'/api/social/leaderboard');assert.equal(d.rows.length,1);
+  assert.deepEqual((await read(a,'/api/social/leaderboard?metric=streak')).rows.map(r=>[r.username,r.currentStreak,r.longestStreak]),[['alice',7,7]]);
   await post(b,'preferences',{shareStatus:false,shareLeaderboard:true});await post(c,'preferences',{shareStatus:false,shareLeaderboard:true});
   d=await read(a,'/api/social/leaderboard?metric=onTime');assert.deepEqual(d.rows.slice(0,2).map(r=>r.rank),[1,1]);assert.equal(d.rows[0].onTime,7);
   d=await read(a,'/api/social/leaderboard?metric=improvement');assert.equal(d.rows[0].improvement,60);assert.equal(d.rows.at(-1).improvement,null);assert.equal(d.rows.at(-1).rank,null);
   assert.equal(JSON.stringify(d).includes('bedAt'),false);
   assert.equal((await read(a,'/api/social/leaderboard?scope=group')).rows.length,0);
+});
+
+test('group care activity records successful actions and stays within the group',async t=>{
+  const f=await fixture(t,{unlimitedGroupCoins:true}),a=await f.account('alice'),b=await f.account('bob'),c=await f.account('carol');
+  const {group}=await post(a,'groups/create',{name:'晚安',petName:'球球'});
+  await post(b,'groups/join',{code:group.inviteCode});
+  await post(a,'groups/pet',{type:'feed'});
+  const bought=await post(b,'groups/pet',{type:'buy',id:'ball'});
+  await post(b,'groups/pet',{type:'layout',placed:bought.group.economy.placed,layout:bought.group.economy.layout});
+  assert.equal((await b.request('/api/social/groups/pet',{type:'buy',id:'ball'})).status,400);
+  const {activity}=(await read(a)).group;
+  assert.deepEqual(activity.map(e=>[e.userId,e.action,e.itemId]),[[b.user.id,'placed','ball'],[a.user.id,'feed',null]]);
+  assert.equal((await read(c)).group,null);
+  await post(b,'groups/leave');
+  assert.equal((await read(b)).group,null);
 });
 
 test('reward dates use Taipei, handle gaps, unknown baselines and future morning records',()=>{

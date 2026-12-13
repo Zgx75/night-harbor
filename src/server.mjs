@@ -5,9 +5,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { AppError } from './ai/ai.mjs';
 import { cleanRecords } from './domain.mjs';
+import { generateCoach } from './ai/coach.mjs';
 import { createAdviceGenerator } from './ai/advice.mjs';
 import { knowledge } from './ai/knowledge.mjs';
 import { createPlanGenerator } from './ai/planner.mjs';
+import { DEFAULT_OPENAI_MODEL } from './ai/openai.mjs';
 import { createAccountStore } from './accounts/accounts.mjs';
 import { weeklyFacts, weeklyQuestion } from './reports/weekly.mjs';
 import { monthlyFacts, monthlyQuestion, monthSnapshot } from './reports/monthly.mjs';
@@ -37,12 +39,8 @@ async function readJson(req, maxBytes = 48000) {
   return value;
 }
 
-// TEMP, for trying out the group's shop: the group's coins are unlimited, so buying, feeding and renaming cost nothing.
-// Set this to false to bring the real group coins back (they are still earned and recorded as usual).
-// The same kind of switch for a personal pet is UNLIMITED_COINS in public/extras.js.
-const UNLIMITED_GROUP_COINS = true;
-export function createApp({ unlimitedGroupCoins = UNLIMITED_GROUP_COINS, apiKey = process.env.GEMINI_API_KEY, model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', advise, plan, now = Date.now, dbPath = process.env.SQLITE_PATH || path.join(ROOT, 'data', 'night-harbor.sqlite') } = {}) {
-  const accounts = createAccountStore({ filename: dbPath, now, unlimitedGroupCoins });
+export function createApp({ demoMode = false, unlimitedGroupCoins = demoMode, apiKey = process.env.OPENAI_API_KEY, model = process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL, advise, plan, now = Date.now, dbPath = process.env.SQLITE_PATH || path.join(ROOT, 'data', 'night-harbor.sqlite') } = {}) {
+  const accounts = createAccountStore({ filename: dbPath, now, unlimitedGroupCoins, demoMode });
   const generateAdvice = advise || createAdviceGenerator({ apiKey, model });
   const generatePlan = plan || createPlanGenerator({apiKey,model,now});
   const limits = new Map();
@@ -65,12 +63,12 @@ export function createApp({ unlimitedGroupCoins = UNLIMITED_GROUP_COINS, apiKey 
         if (req.headers.origin) { try { originAllowed = new URL(req.headers.origin).host === req.headers.host; } catch { originAllowed = false; } }
         if (!originAllowed) throw new AppError(403, 'ORIGIN', '請從夜泊頁面操作。');
         if (req.headers['sec-fetch-site'] === 'cross-site') throw new AppError(403, 'ORIGIN', '請從夜泊頁面操作。');
-        if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { version:'3.0.0', configured: Boolean(apiKey?.trim()), provider: 'Gemini', model });
+        if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { version:'3.0.0', configured: Boolean(apiKey?.trim()), provider: 'OpenAI', model, demoMode });
         if (req.method === 'GET' && url.pathname === '/api/auth/session') return send(res, 200, { user: accounts.currentUser(req) });
         if (req.method === 'GET' && url.pathname === '/api/profile') return send(res, 200, accounts.profile(accounts.requireUser(req).id));
         const socialPath=url.pathname==='/api/social'?'':url.pathname.startsWith('/api/social/')?url.pathname.slice('/api/social/'.length):null;
         const isAuth = ['/api/auth/login', '/api/auth/register', '/api/auth/logout'].includes(url.pathname);
-        const knownOperation = ['/api/profile', '/api/records/validate', '/api/plan', '/api/advice', '/api/reports/weekly', '/api/reports/monthly'].includes(url.pathname);
+        const knownOperation = ['/api/profile', '/api/coach', '/api/records/validate', '/api/plan', '/api/advice', '/api/reports/weekly', '/api/reports/monthly'].includes(url.pathname);
         if (!isAuth && !knownOperation && url.pathname !== '/api/knowledge' && socialPath===null) throw new AppError(404, 'NOT_FOUND', '找不到這個操作。');
         const user = isAuth ? null : accounts.requireUser(req);
         if(req.method==='GET'&&socialPath!==null) {
@@ -81,11 +79,11 @@ export function createApp({ unlimitedGroupCoins = UNLIMITED_GROUP_COINS, apiKey 
         }
         if (req.method === 'GET' && url.pathname === '/api/knowledge') return send(res, 200, { sources: knowledge });
         if (req.method !== 'POST') throw new AppError(405, 'METHOD', '此操作不支援這個方法。');
-        const data = await readJson(req, url.pathname === '/api/profile' ? 512000 : 48000);
+        const data = await readJson(req, url.pathname === '/api/profile' ? 512000 : ['/api/plan','/api/coach','/api/reports/weekly','/api/reports/monthly'].includes(url.pathname) ? 192000 : 48000);
         purge();
         const ip = req.socket.remoteAddress;
         const limit = limits.get(ip) || { started: now(), count: 0 };
-        if (++limit.count > 80) throw new AppError(429, 'RATE_LIMIT', '操作有些頻繁，稍後再試。');
+        if (++limit.count > (demoMode?400:80)) throw new AppError(429, 'RATE_LIMIT', '操作有些頻繁，稍後再試。');
         limits.set(ip, limit);
         if(socialPath!==null)return send(res,200,accounts.social.mutate(user.id,socialPath,data));
         if (url.pathname === '/api/auth/login' || url.pathname === '/api/auth/register') {
@@ -105,7 +103,11 @@ export function createApp({ unlimitedGroupCoins = UNLIMITED_GROUP_COINS, apiKey 
         if (url.pathname === '/api/profile') return send(res, 200, accounts.saveProfile(user.id, data));
         if (url.pathname === '/api/records/validate') return send(res, 200, { records: cleanRecords(data.records) });
         if (url.pathname === '/api/plan') return send(res, 200, await generatePlan(data));
-        if (url.pathname === '/api/advice') return send(res, 200, await generateAdvice({question:data.question,records:data.records,asOf:data.asOf}));
+        if (url.pathname === '/api/coach') return send(res, 200, await generateCoach(data,{apiKey,model}));
+        if (url.pathname === '/api/advice') {
+          const history=Array.isArray(data.history)?data.history.slice(-3).filter(h=>typeof h?.question==='string'&&typeof h?.answer==='string').map(h=>({question:h.question.slice(0,300),answer:h.answer.slice(0,500)})):[];
+          return send(res,200,await generateAdvice({question:data.question,records:data.records,asOf:data.asOf,...(history.length?{history}:{})}));
+        }
         if (url.pathname === '/api/reports/weekly' || url.pathname === '/api/reports/monthly') {
           const monthly=url.pathname.endsWith('/monthly');
           const facts=monthly?monthlyFacts(data,now()):weeklyFacts(data,now());
@@ -146,7 +148,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const app = createApp();
   app.listen(port, host, () => {
     console.log(`Night Harbor / 夜泊: http://${host}:${port}`);
-    console.log(`Gemini: ${process.env.GEMINI_API_KEY?.trim() ? 'configured' : 'not configured; see README.md'}`);
+    console.log(`OpenAI: ${process.env.OPENAI_API_KEY?.trim() ? 'configured' : 'not configured; see README.md'}`);
   });
   app.on('error', error => {
     console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Change PORT in .env.` : `Server error: ${error.code}`);
